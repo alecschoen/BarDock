@@ -14,14 +14,15 @@ using static BarDock.Native;
 namespace BarDock;
 
 /// <summary>
-/// The dock from mockup D4: pinned apps, then other open apps, then Downloads and the Recycle Bin.
+/// The dock from mockup D4: pinned apps, then other open apps, then the stacks (Downloads and any folders
+/// you add) and the Recycle Bin.
 /// Icons magnify under the mouse, open apps get a dot, launching bounces the icon.
 /// It slides away when the active window covers it (or is maximized); push the mouse to the bottom edge to bring it back.
-/// Downloads fans its newest files out above the dock.
+/// A stack fans its folder's newest files out above the dock.
 /// </summary>
 internal sealed class Dock : Window
 {
-    private enum Kind { App, Separator, Downloads, Trash }
+    private enum Kind { App, Separator, Stack, Trash }
 
     private sealed class Item
     {
@@ -30,6 +31,9 @@ internal sealed class Dock : Window
         public string Name = "";
         public PinnedApp? Pin;
         public string? ExePath;
+        /// <summary>A stack's folder (Downloads, or one the user added).</summary>
+        public string? Folder;
+        public FolderIcon? FolderIcon;
         public List<AppWindow> Windows = new();
         public readonly Border Tile = new();
         public readonly Ellipse Dot = new() { Width = 4, Height = 4 };
@@ -74,6 +78,10 @@ internal sealed class Dock : Window
     private double _mouseX = double.NaN, _mouseY = double.NaN;
     private double _panelTop;          // where the panel's top is, in the window (for the fan and drops)
     private Item? _dropItem;           // the icon files are being dragged over
+    private int _dropStackAt = -1;     // folders dragged right of the divider: where in _items they'd go as a stack
+    private string _dropStackName = "";
+    private readonly Smooth _dropGap = new(0, 18); // the room that opens there
+    private int _lastGapAt;
     private FanItem? _fanPress;        // a fan file the mouse went down on (it may turn into a drag)
     private Point _fanPressPt;
     private Item? _hoverItem;
@@ -91,10 +99,15 @@ internal sealed class Dock : Window
     private readonly FrameLoop _loop;
     private bool _menuOpen;
 
+    // The Recycle Bin's icon shows whether anything is in it. Asking Windows can take a moment with a big bin,
+    // so it's asked off the UI thread every few seconds, and straight away after something is dropped on it.
+    private readonly DispatcherTimer _binTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private bool _binFull, _binChecking;
+
     private readonly List<FanItem> _fan = new();
     private double _fanU;               // how far the fan is through opening, 0 to 1, on a steady clock
     private const double FanOpenSec = 0.45, FanCloseSec = 0.45;
-    private FolderIcon? _folder;        // the Downloads stack, drawn so it can open with the fan
+    private Item? _fanStack;            // the stack whose fan is open (or still closing)
     private bool _fanOpen;
     private IntPtr _fanOpenedOver;
     private RECT _panelPx;
@@ -154,19 +167,21 @@ internal sealed class Dock : Window
         _root.MouseMove += (_, e) => { var p = e.GetPosition(_root); _mouseX = p.X; _mouseY = p.Y; _loop.Kick(); };
         _root.MouseLeave += (_, _) => { _mouseX = _mouseY = double.NaN; _loop.Kick(); };
 
-        // Files dropped on the dock: on the Recycle Bin they're recycled, on an app they open in it.
+        // Files dropped on the dock: on the Recycle Bin they're recycled, on a stack they move into its folder,
+        // on an app they open in it. A folder dropped right of the divider is kept as a stack.
         _root.AllowDrop = true;
         _root.DragOver += OnDragOver;
         _root.DragEnter += OnDragOver;
-        _root.DragLeave += (_, _) => { _dropItem = null; _mouseX = _mouseY = double.NaN; _loop.Kick(); };
+        _root.DragLeave += (_, _) => { _dropItem = null; _dropStackAt = -1; _mouseX = _mouseY = double.NaN; _loop.Kick(); };
         _root.Drop += OnDrop;
 
         _cursor.Tick += (_, _) => CheckCursor();
+        _binTimer.Tick += (_, _) => CheckBin();
         _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); MaybeShowPreview(); };
         _hub.Changed += OnHubChanged;
         SourceInitialized += OnSourceInitialized;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Reposition));
-        Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _slide.Snap(); _loop.Kick(); };
+        Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _binTimer.Start(); CheckBin(); _slide.Snap(); _loop.Kick(); };
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -276,7 +291,9 @@ internal sealed class Dock : Window
             }
         }
         list.Add((Kind.Separator, "sep2", "", null, null, new()));
-        list.Add((Kind.Downloads, "downloads", "Downloads", null, null, new()));
+        list.Add((Kind.Stack, "downloads", "Downloads", null, Launcher.Downloads, new()));
+        foreach (var st in _s.Stacks)
+            list.Add((Kind.Stack, "stack:" + st.Path.ToLowerInvariant(), Launcher.FolderName(st.Path), null, st.Path, new()));
         list.Add((Kind.Trash, "trash", "Recycle Bin", null, null, new()));
 
         string key = string.Join("\n", list.Select(i => i.key));
@@ -288,7 +305,9 @@ internal sealed class Dock : Window
             _items.Clear();
             foreach (var d in list)
             {
-                var it = old.TryGetValue(d.key, out var o) ? o : NewItem(d.kind, d.key, d.name, d.pin, d.exe);
+                var it = old.TryGetValue(d.key, out var o) ? o
+                    : d.kind == Kind.Stack ? NewItem(d.kind, d.key, d.name, null, null, folder: d.exe)
+                    : NewItem(d.kind, d.key, d.name, d.pin, d.exe);
                 _items.Add(it);
                 _root.Children.Add(it.Tile);
                 _root.Children.Add(it.Dot);
@@ -308,6 +327,7 @@ internal sealed class Dock : Window
             it.Dot.Visibility = running ? Visibility.Visible : Visibility.Hidden;
         }
         UpdateHidden();
+        if (_fanStack != null && !_items.Contains(_fanStack)) { SetFan(false); ClearFan(); }
         if (_fanOpen && _hub.Foreground != null && _hub.Foreground.Hwnd != _fanOpenedOver) SetFan(false);
         if (_preview != null && _previewItem != null)
         {
@@ -316,9 +336,9 @@ internal sealed class Dock : Window
         }
     }
 
-    private Item NewItem(Kind kind, string key, string name, PinnedApp? pin, string? exe)
+    private Item NewItem(Kind kind, string key, string name, PinnedApp? pin, string? exe, string? folder = null)
     {
-        var it = new Item { Kind = kind, Key = key, Name = name, Pin = pin, ExePath = exe };
+        var it = new Item { Kind = kind, Key = key, Name = name, Pin = pin, ExePath = exe, Folder = folder };
         if (kind == Kind.Separator)
         {
             it.Tile.Width = 1; it.Tile.Background = Theme.Brush(_t.Line);
@@ -326,14 +346,14 @@ internal sealed class Dock : Window
             it.Dot.Visibility = Visibility.Hidden;
             return it;
         }
-        if (kind == Kind.Downloads)
+        if (kind == Kind.Stack)
         {
             // Drawn rather than Windows' icon, so its front can tip open as the fan's files rise out of it.
             it.Tile.Background = Brushes.Transparent;
-            it.Tile.Child = _folder = new FolderIcon();
+            it.Tile.Child = it.FolderIcon = new FolderIcon(FolderIcon.GlyphFor(folder ?? ""));
             Panel.SetZIndex(it.Tile, 3);
         }
-        else if ((kind == Kind.Trash ? IconCache.Get(Launcher.RecycleBin, 128)
+        else if ((kind == Kind.Trash ? BinIcon(_binFull)
                   : IconCache.Get(pin?.Path ?? exe ?? "", 128) ?? (exe != null ? IconCache.Get(exe, 128) : null)) is ImageSource img)
         {
             it.Tile.Background = IconCache.Brush(img);
@@ -379,6 +399,28 @@ internal sealed class Dock : Window
         it.Tile.MouseRightButtonUp += (_, e) => { e.Handled = true; ShowMenu(it); };
         it.Dot.IsHitTestVisible = false;
         return it;
+    }
+
+    private static ImageSource? BinIcon(bool full)
+    {
+        var (empty, fullIcon) = Launcher.RecycleBinIcons();
+        return IconCache.FromResource(full ? fullIcon : empty, 128) ?? IconCache.Get(Launcher.RecycleBin, 128);
+    }
+
+    /// <summary>Look whether the Recycle Bin has anything in it and switch its icon if that changed.</summary>
+    private async void CheckBin()
+    {
+        if (_binChecking) return;
+        _binChecking = true;
+        long items;
+        try { items = await System.Threading.Tasks.Task.Run(() => Launcher.RecycleBinInfo().items); }
+        finally { _binChecking = false; }
+        if (items < 0) return;
+        bool full = items > 0;
+        if (full == _binFull) return;
+        _binFull = full;
+        var bin = _items.FirstOrDefault(i => i.Kind == Kind.Trash);
+        if (bin != null && BinIcon(full) is ImageSource img) bin.Tile.Background = IconCache.Brush(img);
     }
 
     // ───────────────────────── drag to reorder ─────────────────────────
@@ -472,7 +514,7 @@ internal sealed class Dock : Window
         HidePreview();
         switch (it.Kind)
         {
-            case Kind.Downloads: SetFan(!_fanOpen); return;
+            case Kind.Stack: SetFan(!(_fanOpen && _fanStack == it), it); return;
             case Kind.Trash: Launcher.Launch("shell:RecycleBinFolder"); return;
         }
         SetFan(false);
@@ -552,17 +594,30 @@ internal sealed class Dock : Window
                     () => { foreach (var w in wins) PostMessage(w.Hwnd, WM_SYSCOMMAND, new IntPtr(SC_CLOSE), IntPtr.Zero); });
             }
         }
-        else if (it.Kind == Kind.Downloads)
+        else if (it.Kind == Kind.Stack && it.Folder is string folder)
         {
-            int count = 0;
-            try { count = new DirectoryInfo(Launcher.Downloads).EnumerateFileSystemInfos().Count(f => (f.Attributes & FileAttributes.Hidden) == 0); } catch { }
-            m.Header(icon, _t.Accent, MenuIcons.Folder, "Downloads", count == 1 ? "1 item" : count + " items");
+            int count = Launcher.CountItems(folder);
+            bool downloads = it.Key == "downloads";
+            var st = _s.Stacks.FirstOrDefault(x => "stack:" + x.Path.ToLowerInvariant() == it.Key);
+            m.Header(icon, _t.Accent, MenuIcons.Folder, it.Name, count == 1 ? "1 item" : count + " items");
             m.Separator();
-            m.Item("Open Downloads", MenuIcons.Open, () => Launcher.Launch(Launcher.Downloads));
+            m.Item("Open " + it.Name, MenuIcons.Open, () => Launcher.Launch(folder));
             m.Separator();
             m.Caption("Sort by");
+            string sort = downloads ? _s.DownloadsSort : st?.Sort ?? "date";
             foreach (var (key, label) in new[] { ("date", "Date added"), ("name", "Name"), ("kind", "Kind") })
-                m.Radio(label, _s.DownloadsSort == key, () => { _s.DownloadsSort = key; _s.Save(); });
+                m.Radio(label, sort == key, () =>
+                {
+                    if (downloads) _s.DownloadsSort = key;
+                    else if (st != null) st.Sort = key;
+                    _s.Save();
+                });
+            if (st != null)
+            {
+                m.Separator();
+                m.Item("Remove from Dock", MenuIcons.Close, () => { _s.Stacks.Remove(st); _s.Save(); PinsChanged(); },
+                    note: "The folder itself stays where it is");
+            }
         }
         else if (it.Kind == Kind.Trash)
         {
@@ -573,7 +628,7 @@ internal sealed class Dock : Window
             m.Item("Open Recycle Bin", MenuIcons.Open, () => Launcher.Launch("shell:RecycleBinFolder"));
             m.Separator();
             bool any = items != 0;
-            m.Item("Empty Recycle Bin…", MenuIcons.Trash, Launcher.EmptyRecycleBin,
+            m.Item("Empty Recycle Bin…", MenuIcons.Trash, () => { Launcher.EmptyRecycleBin(); CheckBin(); },
                 note: any ? "Asks first. Files can\u2019t be brought back." : "Nothing to empty", danger: true, enabled: any);
         }
 
@@ -660,24 +715,35 @@ internal sealed class Dock : Window
         else if ((DateTime.Now - _previewLeave).TotalMilliseconds > 250) HidePreview();
     }
 
-    // ───────────────────────── Downloads fan ─────────────────────────
+    // ───────────────────────── stacks: the fan ─────────────────────────
 
-    private void SetFan(bool open)
+    /// <param name="stack">Which stack to open; when another one's fan is open it closes straight away.</param>
+    private void SetFan(bool open, Item? stack = null)
     {
+        if (open && stack != null && _fanStack != null && stack != _fanStack)
+        {
+            // Another stack is open (or still closing): put it away at once and open this one fresh.
+            _fanOpen = false;
+            ClearFan();
+        }
         if (open == _fanOpen) return;
         _fanOpen = open;
         if (open)
         {
             HidePreview();
+            _fanStack = stack ?? _fanStack ?? _items.FirstOrDefault(i => i.Kind == Kind.Stack);
+            string folder = _fanStack?.Folder ?? Launcher.Downloads;
+            string sort = _fanStack?.Key == "downloads" ? _s.DownloadsSort
+                : _s.Stacks.FirstOrDefault(x => string.Equals(x.Path, folder, StringComparison.OrdinalIgnoreCase))?.Sort ?? "date";
             _fanOpenedOver = _hub.Foreground?.Hwnd ?? IntPtr.Zero;
             foreach (var f in _fan) _root.Children.Remove(f.Root);
             _fan.Clear();
             // As many files as fit between the dock and the top bar (at most 10).
             double step = S + 10, panelH = S + 2 * Pad;
             int count = (int)Math.Clamp(Math.Floor((_maxH - panelH - BottomMargin - 14 - 40) / step) - 1, 2, 10);
-            var files = Launcher.RecentDownloads(count, _s.DownloadsSort);
-            foreach (var file in files) _fan.Add(NewFanItem(file));
-            _fan.Add(NewFanItem(null)); // "Open in File Explorer" at the top
+            var files = Launcher.RecentFiles(folder, count, sort);
+            foreach (var file in files) _fan.Add(NewFanItem(file, folder));
+            _fan.Add(NewFanItem(null, folder)); // "Open in File Explorer" at the top
             foreach (var f in _fan) _root.Children.Add(f.Root);
             // Close when you click anywhere that isn't the fan or the dock.
             _fanHook ??= MouseHook.Listen(pt => { if (_fanOpen && !OnDock(pt) && !InMenu(pt)) SetFan(false); });
@@ -691,12 +757,22 @@ internal sealed class Dock : Window
         _loop.Kick();
     }
 
-    private FanItem NewFanItem(FileSystemInfo? file)
+    /// <summary>Take the fan's files away at once and close its folder.</summary>
+    private void ClearFan()
+    {
+        foreach (var f in _fan) _root.Children.Remove(f.Root);
+        _fan.Clear();
+        if (_fanStack?.FolderIcon != null) _fanStack.FolderIcon.Open = 0;
+        _fanStack = null;
+        _fanU = 0;
+    }
+
+    private FanItem NewFanItem(FileSystemInfo? file, string folder)
     {
         var f = new FanItem { File = file! };
         double size = S * 1.0;
         f.Icon.Width = size; f.Icon.Height = size;
-        if (file == null) f.Icon.Child = new FolderIcon();
+        if (file == null) f.Icon.Child = new FolderIcon(FolderIcon.GlyphFor(folder));
         else if (IconCache.Get(file.FullName, 128) is ImageSource img) f.Icon.Background = IconCache.Brush(img);
         string text = file?.Name ?? "Open in File Explorer";
         if (text.Length > 34) text = text[..22] + "…" + text[^10..];
@@ -745,7 +821,7 @@ internal sealed class Dock : Window
             e.Handled = true;
             if (_fanPress != f) return;
             _fanPress = null;
-            Launcher.Launch(file?.FullName ?? Launcher.Downloads);
+            Launcher.Launch(file?.FullName ?? folder);
             SetFan(false);
         };
         f.Root.MouseRightButtonDown += (_, e) => e.Handled = true;
@@ -764,7 +840,7 @@ internal sealed class Dock : Window
         return pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom;
     }
 
-    /// <summary>The right-click menu for a file in the Downloads fan.</summary>
+    /// <summary>The right-click menu for a file in a stack's fan.</summary>
     private void ShowFileMenu(FanItem f, FileSystemInfo file)
     {
         if (_hwnd == IntPtr.Zero) return;
@@ -788,7 +864,7 @@ internal sealed class Dock : Window
         m.Item("Copy", MenuIcons.Copy, () => FileDrag.Copy(path), note: "Paste it in a folder or an app");
         m.Item("Copy as path", MenuIcons.Copy, () => FileDrag.CopyPath(path));
         m.Separator();
-        m.Item("Move to Recycle Bin", MenuIcons.Trash, () => { FileDrag.Recycle(new[] { path }); SetFan(false); }, danger: true);
+        m.Item("Move to Recycle Bin", MenuIcons.Trash, () => { FileDrag.Recycle(new[] { path }); SetFan(false); CheckBin(); }, danger: true);
 
         // Next to the file, on the side away from its name.
         GetWindowRect(_hwnd, out RECT wr);
@@ -798,13 +874,35 @@ internal sealed class Dock : Window
         m.Open(ax, ay, above: false, _scale);
     }
 
-    /// <summary>The dock icon at a point in the window that takes dropped files (an app or the Recycle Bin).</summary>
+    /// <summary>The dock icon at a point in the window that takes dropped files (an app, a stack or the Recycle Bin).</summary>
     private Item? DropTarget(Point p)
     {
         if (p.Y < _panelTop - S * 0.7) return null;
         foreach (var it in _items)
-            if (it.Kind is Kind.App or Kind.Trash && p.X >= it.X - Gap / 2 && p.X < it.X + it.Size + Gap / 2) return it;
+            if (it.Kind is Kind.App or Kind.Stack or Kind.Trash && p.X >= it.X - Gap / 2 && p.X < it.X + it.Size + Gap / 2) return it;
         return null;
+    }
+
+    /// <summary>
+    /// Folders dragged to the right of the divider become stacks (except onto the Recycle Bin, or onto a stack
+    /// with Shift held, which moves them into it). Returns where among the added stacks they'd go, or -1.
+    /// </summary>
+    private int StackDropIndex(Point p, string[] files, DragDropKeyStates keys)
+    {
+        if (p.Y < _panelTop - S * 0.7) return -1;
+        if (!files.All(Directory.Exists)) return -1;
+        var sep = _items.FirstOrDefault(i => i.Key == "sep2");
+        if (sep == null || p.X < sep.X) return -1;
+        var on = DropTarget(p);
+        if (on?.Kind == Kind.Trash) return -1;
+        if (on?.Kind == Kind.Stack && (keys & DragDropKeyStates.ShiftKey) != 0) return -1;
+        // Only folders that aren't in the dock already.
+        string dl = Launcher.Downloads.TrimEnd('\\');
+        if (files.All(f => string.Equals(f.TrimEnd('\\'), dl, StringComparison.OrdinalIgnoreCase)
+                        || _s.Stacks.Any(x => string.Equals(x.Path.TrimEnd('\\'), f.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))))
+            return -1;
+        // After Downloads, between the added stacks, by where the mouse is.
+        return _items.Count(i => i.Kind == Kind.Stack && i.Key != "downloads" && i.X + i.Size / 2 < p.X);
     }
 
     private void OnDragOver(object sender, DragEventArgs e)
@@ -812,10 +910,15 @@ internal sealed class Dock : Window
         var p = e.GetPosition(_root);
         _mouseX = p.X; _mouseY = p.Y;
         var files = FileDrag.Files(e.Data);
-        var it = files is { Length: > 0 } ? DropTarget(p) : null;
+        int at = files is { Length: > 0 } ? StackDropIndex(p, files, e.KeyStates) : -1;
+        var it = files is { Length: > 0 } && at < 0 ? DropTarget(p) : null;
         if (it != null && it.Kind == Kind.App && (it.ExePath ?? it.Pin?.Path) == null) it = null;
         _dropItem = it;
-        e.Effects = it == null ? DragDropEffects.None : it.Kind == Kind.Trash ? DragDropEffects.Move : DragDropEffects.Copy;
+        _dropStackAt = at;
+        _dropStackName = at >= 0 ? (files!.Length == 1 ? "\u201C" + Launcher.FolderName(files[0]) + "\u201D" : files.Length + " folders") : "";
+        e.Effects = at >= 0 ? DragDropEffects.Link
+            : it == null ? DragDropEffects.None
+            : it.Kind is Kind.Trash or Kind.Stack ? DragDropEffects.Move : DragDropEffects.Copy;
         e.Handled = true;
         _loop.Kick();
     }
@@ -823,13 +926,47 @@ internal sealed class Dock : Window
     private void OnDrop(object sender, DragEventArgs e)
     {
         var files = FileDrag.Files(e.Data);
-        var it = files is { Length: > 0 } ? DropTarget(e.GetPosition(_root)) : null;
+        var p = e.GetPosition(_root);
+        int at = files is { Length: > 0 } ? StackDropIndex(p, files, e.KeyStates) : -1;
+        var it = files is { Length: > 0 } && at < 0 ? DropTarget(p) : null;
         _dropItem = null;
+        _dropStackAt = -1;
         e.Handled = true;
+        if (at >= 0 && files != null)
+        {
+            // Keep the folders in the dock as stacks, where the gap opened.
+            string dl = Launcher.Downloads.TrimEnd('\\');
+            foreach (var f in files)
+            {
+                string path = f.TrimEnd('\\');
+                if (path.Length == 2 && path[1] == ':') path += "\\"; // a drive's root
+                if (string.Equals(path, dl, StringComparison.OrdinalIgnoreCase)
+                    || _s.Stacks.Any(x => string.Equals(x.Path.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) continue;
+                _s.Stacks.Insert(Math.Min(at++, _s.Stacks.Count), new StackFolder { Path = path });
+            }
+            _s.Save();
+            _dropGap.Target = 0; _dropGap.Snap(); // the new stack takes the gap's place
+            PinsChanged();
+            e.Effects = DragDropEffects.Link;
+            _loop.Kick();
+            return;
+        }
         if (it == null || files == null) { e.Effects = DragDropEffects.None; return; }
         if (it.Kind == Kind.Trash)
         {
             FileDrag.Recycle(files);
+            e.Effects = DragDropEffects.Move;
+            CheckBin();
+        }
+        else if (it.Kind == Kind.Stack && it.Folder is string folder)
+        {
+            // Into the folder, like dropping on it in Explorer. Windows shows the progress and any questions,
+            // so it runs on its own thread and the dock carries on meanwhile.
+            var list = files.ToArray();
+            var t = new System.Threading.Thread(() => Launcher.MoveInto(list, folder)) { IsBackground = true };
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+            it.BounceStart = DateTime.Now;
             e.Effects = DragDropEffects.Move;
         }
         else
@@ -931,7 +1068,7 @@ internal sealed class Dock : Window
             _fanU = Math.Clamp(_fanU + (_fanOpen ? dt / FanOpenSec : -dt / FanCloseSec), 0, 1);
             moving = true;
         }
-        if (_folder != null) _folder.Open = _fanU;
+        if (_fanStack?.FolderIcon != null) _fanStack.FolderIcon.Open = _fanU;
         double WinH = _winH;
 
         double winW = _winW;
@@ -953,11 +1090,11 @@ internal sealed class Dock : Window
         // Magnification: a smooth bump around the mouse.
         // While a preview or a menu is open the icon under it stays magnified.
         double mouseX = !double.IsNaN(_mouseX) ? _mouseX : (_previewItem ?? _menuItem)?.Center ?? double.NaN;
-        // While the Downloads fan is open, keep the dock still: the stack stays magnified unless the mouse is
+        // While a stack's fan is open, keep the dock still: the stack stays magnified unless the mouse is
         // on the dock itself. (Between the fan's files the window is see-through, so the mouse "leaves" it
         // there; that mustn't shrink the stack either.)
         if (_fanOpen && (double.IsNaN(_mouseX) || _mouseY < panelBottom - panelH - 4))
-            mouseX = _items.FirstOrDefault(i => i.Kind == Kind.Downloads)?.Center ?? mouseX;
+            mouseX = _fanStack?.Center ?? mouseX;
         bool near = !double.IsNaN(mouseX) && _slide.Value < 0.5;
         bool hovering = near && _s.DockMagnify;
         // With magnify off the icons keep their size; instead a gentle wave follows the mouse: the icon under
@@ -987,8 +1124,19 @@ internal sealed class Dock : Window
             moving |= it.Rise.Step(dt);
         }
 
+        // Room for folders about to be dropped as a stack.
+        _dropGap.Target = _dropStackAt >= 0 ? S + Gap : 0;
+        moving |= _dropGap.Step(dt);
+        int gapBefore = -1;
+        if (_dropGap.Value > 0.01)
+        {
+            int dl = _items.FindIndex(i => i.Key == "downloads");
+            if (_dropStackAt >= 0) _lastGapAt = dl + 1 + _dropStackAt;
+            gapBefore = Math.Min(_lastGapAt, _items.Count - 1);
+        }
+
         // Real layout with magnified sizes, centred.
-        double total = 2 * SidePad - Gap;
+        double total = 2 * SidePad - Gap + _dropGap.Value;
         foreach (var it in _items) total += (it.Kind == Kind.Separator ? 1 + 2 * Gap : S * it.Scale.Value) + Gap;
         double panelX = Math.Round(winW / 2 - total / 2);
         Canvas.SetLeft(_panel, panelX);
@@ -1000,8 +1148,11 @@ internal sealed class Dock : Window
         var now = DateTime.Now;
         bool sliding = _drag != null || now < _slideUntil;
         if (sliding) moving = true;
-        foreach (var it in _items)
+        double gapX = double.NaN;
+        for (int ii = 0; ii < _items.Count; ii++)
         {
+            var it = _items[ii];
+            if (ii == gapBefore) { gapX = x; x += _dropGap.Value; }
             if (it.Kind == Kind.Separator)
             {
                 it.X = x; it.Size = 1 + 2 * Gap;
@@ -1047,8 +1198,22 @@ internal sealed class Dock : Window
         var hi = _dropItem ?? _hoverItem;
         bool showLabel = hi != null && _drag == null && hi.Kind != Kind.Separator && _slide.Value < 0.5
             && (hi == _dropItem || (!_fanOpen && !_menuOpen && _preview == null));
-        if (showLabel && _labelText.Text != hi!.Name) _labelText.Text = hi.Name;
-        _label.Opacity = showLabel ? 1 : 0;
+        if (_dropStackAt >= 0 && !double.IsNaN(gapX))
+        {
+            // "Keep “Documents” in the Dock", over the gap that opened for it.
+            string text = "Keep " + _dropStackName + " in the Dock";
+            if (_labelText.Text != text) _labelText.Text = text;
+            _label.Opacity = 1;
+            _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(_label, Math.Round(gapX + _dropGap.Value / 2 - Gap / 2 - _label.DesiredSize.Width / 2));
+            Canvas.SetTop(_label, Math.Round(panelBottom - Pad - S - 12 - _label.DesiredSize.Height));
+            showLabel = false;
+        }
+        else
+        {
+            if (showLabel && _labelText.Text != hi!.Name) _labelText.Text = hi.Name;
+            _label.Opacity = showLabel ? 1 : 0;
+        }
         if (showLabel)
         {
             _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -1056,10 +1221,10 @@ internal sealed class Dock : Window
             Canvas.SetTop(_label, Math.Round(panelBottom - Pad - hi.Size - hi.Rise.Value - 12 - _label.DesiredSize.Height));
         }
 
-        // Downloads fan: the folder's front tips open and the papers lift, then the files rise out of its top
+        // A stack's fan: the folder's front tips open and the papers lift, then the files rise out of its top
         // one after another onto a gentle curve to the right. Closing runs the same clock backwards: the files
         // gather back into the folder, then the front shuts.
-        var stack = _items.FirstOrDefault(i => i.Kind == Kind.Downloads);
+        var stack = _fanStack;
         if (stack != null)
         {
             double u = _fanU;
@@ -1089,11 +1254,7 @@ internal sealed class Dock : Window
                 f.Root.Visibility = u > 0.001 ? Visibility.Visible : Visibility.Hidden;
                 f.Root.IsHitTestVisible = _fanOpen && u > 0.95;
             }
-            if (!_fanOpen && u <= 0 && _fan.Count > 0)
-            {
-                foreach (var f in _fan) _root.Children.Remove(f.Root);
-                _fan.Clear();
-            }
+            if (!_fanOpen && u <= 0) ClearFan();
         }
 
         // Remember where the panel is on screen (for the edge reveal and the overlap test), then blur behind it.
@@ -1117,6 +1278,7 @@ internal sealed class Dock : Window
     protected override void OnClosed(EventArgs e)
     {
         HidePreview();
+        _binTimer.Stop();
         _fanHook?.Dispose();
         _backdrop?.Close();
         base.OnClosed(e);

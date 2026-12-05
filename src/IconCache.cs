@@ -67,6 +67,42 @@ internal static class IconCache
         return img;
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, uint[]? ids, uint count, uint flags);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
+
+    /// <summary>
+    /// An icon given the way the registry gives them, "file.dll,-55" (a negative number is a resource id,
+    /// a positive one an index), at a large size.
+    /// </summary>
+    public static ImageSource? FromResource(string spec, int sizePx = 128)
+    {
+        string key = "res:" + spec + "|" + sizePx;
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+        ImageSource? img = null;
+        IntPtr h = IntPtr.Zero;
+        try
+        {
+            string file = spec, num = "0";
+            int comma = spec.LastIndexOf(',');
+            if (comma > 0) { file = spec[..comma]; num = spec[(comma + 1)..]; }
+            file = Environment.ExpandEnvironmentVariables(file.Trim().Trim('"'));
+            int index = int.TryParse(num.Trim(), out var n) ? n : 0;
+            var icons = new IntPtr[1];
+            if (PrivateExtractIcons(file, index, sizePx, sizePx, icons, null, 1, 0) > 0 && icons[0] != IntPtr.Zero)
+            {
+                h = icons[0];
+                var src = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(h, System.Windows.Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                src.Freeze();
+                img = src;
+            }
+        }
+        catch (Exception ex) { Log.Write("icon " + spec + ": " + ex.Message); }
+        finally { if (h != IntPtr.Zero) DestroyIcon(h); }
+        Cache[key] = img;
+        return img;
+    }
+
     /// <summary>Set from the theme: Store apps have separate logos for light backgrounds.</summary>
     public static bool Light { get; set; }
 

@@ -7,7 +7,7 @@ using System.Windows.Shapes;
 namespace BarDock;
 
 /// <summary>
-/// The Downloads stack's folder, drawn so it can open: the front tips toward you and the papers inside lift
+/// A stack's folder (Downloads, or any folder kept in the dock), drawn so it can open: the front tips toward you and the papers inside lift
 /// as the fan's files rise out of it (option A of the animation mockup, "Flap opens"). Drawn on a 48×48 grid and
 /// scaled to whatever size it's given.
 /// </summary>
@@ -31,10 +31,35 @@ internal sealed class FolderIcon : Viewbox
     };
     private readonly Canvas _papers = new() { Width = 34, Height = 24 };
     private readonly TranslateTransform _lift = new();
+    private readonly Geometry? _glyph;
     private double _open = -1;
 
-    public FolderIcon()
+    // Symbols printed on the front, on a 24×24 grid (white lines).
+    public const string Download = "M12 4V17M6 12L12 18L18 12";
+    public const string Document = "M7 6.5h10M7 12h10M7 17.5h6";
+    public const string Desktop = "M4 5h16v10.5H4z M9 19.5h6 M12 15.5v4";
+    public const string Picture = "M4 6h16v12H4z M4 15.5l4.5-4.5l4 4l3-3l4.5 4.5";
+    public const string Music = "M9 17.5V6l10-2v11.5 M4.5 17.5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0 M14.5 15.5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0";
+    public const string Video = "M4 6h16v12H4z M10 9.25v5.5l4.75-2.75z";
+
+    /// <summary>The symbol for a folder: Downloads, Documents, Desktop, Pictures, Music or Videos; none for others.</summary>
+    public static string? GlyphFor(string folder)
     {
+        static bool Is(string a, string b) => b.Length > 0 && string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        if (Is(folder, Launcher.Downloads)) return Download;
+        if (Is(folder, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))) return Document;
+        if (Is(folder, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))) return Desktop;
+        if (Is(folder, Environment.GetFolderPath(Environment.SpecialFolder.MyPictures))) return Picture;
+        if (Is(folder, Environment.GetFolderPath(Environment.SpecialFolder.MyMusic))) return Music;
+        if (Is(folder, Environment.GetFolderPath(Environment.SpecialFolder.MyVideos))) return Video;
+        return null;
+    }
+
+    /// <param name="glyph">What's printed on the front (one of the constants above), or null for a plain folder.</param>
+    public FolderIcon(string? glyph = Download)
+    {
+        if (glyph != null) { _glyph = Geometry.Parse(glyph); _glyph.Freeze(); }
+        if (glyph != Download) _arrow.StrokeThickness = 1.7; // the busier symbols read better a little lighter
         Stretch = Stretch.Uniform;
         IsHitTestVisible = false;
         var c = new Canvas { Width = U, Height = U };
@@ -95,19 +120,17 @@ internal sealed class FolderIcon : Viewbox
         edge.Freeze();
         _edge.Data = edge;
 
-        // The down arrow, printed on the front (an 18 px arrow centred at 24, 29.5).
-        Point A(double x, double y) => P(24 + (x - 12) * 0.75, 29.5 + (y - 12) * 0.75);
-        var arrow = new StreamGeometry();
-        using (var g = arrow.Open())
+        // The symbol, printed on the front (18 px, centred at 24, 29.5). The front is nearly flat, so the
+        // perspective is taken as an affine map through three of its points; the line width stays the same.
+        if (_glyph != null)
         {
-            g.BeginFigure(A(12, 4), false, false);
-            g.LineTo(A(12, 17), true, true);
-            g.BeginFigure(A(6, 12), false, false);
-            g.LineTo(A(12, 18), true, true);
-            g.LineTo(A(18, 12), true, true);
+            Point A(double x, double y) => P(24 + (x - 12) * 0.75, 29.5 + (y - 12) * 0.75);
+            Point o = A(0, 0), ex = A(24, 0), ey = A(0, 24);
+            var g = _glyph.Clone();
+            g.Transform = new MatrixTransform((ex.X - o.X) / 24, (ex.Y - o.Y) / 24, (ey.X - o.X) / 24, (ey.Y - o.Y) / 24, o.X, o.Y);
+            g.Freeze();
+            _arrow.Data = g;
         }
-        arrow.Freeze();
-        _arrow.Data = arrow;
     }
 
     /// <summary>A four-cornered shape with rounded corners.</summary>

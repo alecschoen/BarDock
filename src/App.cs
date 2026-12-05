@@ -56,6 +56,9 @@ public sealed class App : Application
     /// <summary>Where cards that come up on their own hang from: under the bar's left pill (screen pixels).</summary>
     internal (int x, int y, double scale) CardAnchor() => _bar?.CardAnchor() ?? (40, 52, 1);
     private TaskbarHider? _hider;
+    private bool _startedDark;
+    // Windows sends several "settings changed" messages while it switches modes; act once they've settled.
+    private readonly DispatcherTimer _themeCheck = new() { Interval = TimeSpan.FromSeconds(1.2) };
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -111,6 +114,23 @@ public sealed class App : Application
             _dock?.Reposition();
         }), DispatcherPriority.Background);
         SystemEvents.SessionEnding += (_, _) => _hider?.Stop();
+        // Theme "Automatic": when Windows switches between light and dark, so does BarDock. The colours are
+        // set when the bar and dock are made, so it restarts, keeping the Windows taskbar hidden meanwhile.
+        _startedDark = settings.Dark;
+        _themeCheck.Tick += (_, _) =>
+        {
+            _themeCheck.Stop();
+            if (_hub?.Settings is { AutoTheme: true } s && s.Dark != _startedDark)
+            {
+                Log.Write("windows switched to " + (s.Dark ? "dark" : "light") + " mode");
+                Restart(keepTaskbarHidden: true);
+            }
+        };
+        SystemEvents.UserPreferenceChanged += (_, e) =>
+        {
+            if (e.Category != UserPreferenceCategory.General) return;
+            Dispatcher.BeginInvoke(new Action(() => { _themeCheck.Stop(); _themeCheck.Start(); }));
+        };
         Log.Write("started " + typeof(App).Assembly.GetName().Version);
         Updater.Start(settings);
     }
@@ -137,22 +157,26 @@ public sealed class App : Application
         base.OnExit(e);
     }
 
-    internal void Quit()
+    /// <param name="keepTaskbarHidden">
+    /// Leave the Windows taskbar hidden, for a restart that will hide it again straight away. Its saved
+    /// setting stays on disk, so the next start (or --restore-taskbar) still puts it back properly.
+    /// </param>
+    internal void Quit(bool keepTaskbarHidden = false)
     {
         _bar?.Close();
         _dock?.Close();
         _hub?.Tray?.Dispose();
         if (_hub != null) _hub.Tray = null;
-        _hider?.Stop();
+        if (!keepTaskbarHidden) _hider?.Stop();
         _hider = null;
         Shutdown();
     }
 
     /// <param name="exe">Which exe to start; after an update the running one has been renamed.</param>
-    internal void Restart(string? exe = null)
+    internal void Restart(string? exe = null, bool keepTaskbarHidden = false)
     {
         exe ??= Environment.ProcessPath;
-        Quit();
+        Quit(keepTaskbarHidden && _hub?.Settings.HideTaskbar == true);
         if (exe != null) Process.Start(new ProcessStartInfo(exe, "--restarted") { UseShellExecute = false });
     }
 

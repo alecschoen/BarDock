@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Any folder can be a stack.** Drag a folder from File Explorer onto the
+  dock, right of the divider: a gap opens and it's kept there, next to
+  Downloads. Or add one in Settings → Dock → Stacks. Each stack fans out its
+  newest files like Downloads, has its own sort order, and Documents, Desktop,
+  Pictures, Music and Videos get their own symbol. Dropping files on a stack
+  moves them into its folder (copies them if it's on another drive).
+- **The Recycle Bin shows when it has something in it.** Its icon switches
+  between empty and full, the same icons the desktop uses.
+- **Theme: Automatic.** Follows Windows' light or dark mode, and switches
+  when Windows does.
+- **The music stays up between songs.** Skipping to the next song no longer
+  drops the island back to the clock for a moment; the cover doesn't flash
+  either.
+
 - **Updates itself.** Once a day BarDock asks GitHub for the newest release
   and, if it's newer, offers it in a card under the bar (Update and restart,
   What's new, Later). Updating downloads the matching zip, checks its SHA-256,

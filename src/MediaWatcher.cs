@@ -27,6 +27,7 @@ internal sealed class MediaWatcher
     public TimeSpan Position { get; private set; }
     public TimeSpan Duration { get; private set; }
     private DateTimeOffset _positionAt;
+    private int _coverGen;
 
     public event Action? Changed;
 
@@ -118,11 +119,23 @@ internal sealed class MediaWatcher
         {
             var p = await session.TryGetMediaPropertiesAsync();
             if (session != _session) return;
+            string oldTitle = Title;
             Title = p?.Title ?? "";
             Artist = p?.Artist ?? "";
             if (string.IsNullOrEmpty(Artist)) Artist = p?.AlbumTitle ?? "";
             HasMedia = Title.Length > 0;
-            Cover = null;
+            // Players often send a new song's name first and its artwork a moment later. Keep the old cover
+            // until then rather than flashing the placeholder; drop it if no artwork follows.
+            if (p?.Thumbnail == null && Title != oldTitle && Cover != null)
+            {
+                int gen = ++_coverGen;
+                _ = _ui.BeginInvoke(new Action(async () =>
+                {
+                    await Task.Delay(1500);
+                    if (gen == _coverGen && _session == session) { Cover = null; Changed?.Invoke(); }
+                }));
+            }
+            else if (p?.Thumbnail == null && Title != oldTitle) Cover = null;
             if (p?.Thumbnail != null)
             {
                 using var ras = await p.Thumbnail.OpenReadAsync();
@@ -137,6 +150,8 @@ internal sealed class MediaWatcher
                 bmp.StreamSource = ms;
                 bmp.EndInit();
                 bmp.Freeze();
+                if (session != _session) return;
+                _coverGen++;
                 Cover = bmp;
             }
         }

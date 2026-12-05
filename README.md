@@ -17,7 +17,8 @@ along the bottom.
 BarDock hides the Windows taskbar and puts two things in its place. The bar
 at the top shows the Start button, your virtual desktops, the app in front, a
 clock that turns into a music player, and the tray icons. The dock at the
-bottom holds your pinned and open apps, a Downloads stack and the Recycle Bin.
+bottom holds your pinned and open apps, stacks for Downloads and any folder you
+add, and the Recycle Bin.
 Quit it and the taskbar comes back.
 
 ## Why
@@ -41,7 +42,9 @@ join into one seamless bar.
 Hover over the clock and it opens into a card with the date and network.
 While something plays (Spotify, a browser, Media Player…), the island shows
 the song instead and the card has play, pause, next and previous. When you
-change the volume, it shows that; scroll over it to adjust.
+change the volume, it shows that; scroll over it to adjust. Skipping to the next
+song keeps the song showing; it only goes back to the clock a few seconds after
+the music stops.
 
 <p align="center">
   <img src="docs/images/island.png" width="420" alt="The clock island opened into a card with the time, date, network and week number">
@@ -49,7 +52,7 @@ change the volume, it shows that; scroll over it to adjust.
 
 ### The dock
 
-Pinned apps come first, then other open apps, then Downloads and the Recycle
+Pinned apps come first, then other open apps, then the stacks and the Recycle
 Bin. Icons magnify under the mouse; turn that off and they rise in a gentle
 wave instead, without changing size. Clicking an icon
 starts the app, switches to it, or cycles through its windows. Hovering over a
@@ -61,16 +64,20 @@ running app shows live previews of its windows:
 
 Drag icons to reorder them. Dropping an open app among the pinned ones pins
 it. Right-click an icon for its windows, New window, Keep in Dock, Show in
-File Explorer and Close. Drop files on an app to open them with it, or on the
-Recycle Bin to recycle them.
+File Explorer and Close. Drop files on an app to open them with it, on a stack
+to move them into its folder, or on the Recycle Bin to recycle them. The Recycle
+Bin's icon shows whether anything is in it, the same as on the desktop.
 
 The dock slides away when the window in front covers it. Push the mouse to
 the bottom edge to bring it back.
 
-### Downloads
+### Stacks
 
 The Downloads stack fans out your newest files. The folder tips open and the
-files rise out of it one after another.
+files rise out of it one after another. Any other folder can be a stack too:
+drag it from File Explorer onto the dock, right of the divider, or use
+**Settings → Dock → Stacks → Add a folder…**. Documents, Desktop, Pictures,
+Music and Videos get their own symbol on the folder.
 
 <p align="center">
   <img src="docs/images/downloads.png" width="560" alt="The Downloads stack fanned out above the dock, listing the newest files">
@@ -79,7 +86,7 @@ files rise out of it one after another.
 Click a file to open it, or drag it out to a folder, the Recycle Bin or an
 app, the same as from File Explorer. Right-click a file for Open, Open with…,
 Show in File Explorer, Copy, Copy as path and Move to Recycle Bin. Right-click
-the stack to sort by date, name or kind.
+a stack to sort it by date, name or kind, or to remove it from the dock.
 
 ### Background apps
 
@@ -124,11 +131,12 @@ remove one.
   drag-to-reorder
 - Dock with pinned and running apps, magnification (or a gentle wave), live window previews,
   drag-to-reorder and file drops
-- Downloads stack that fans out your newest files, with drag-out and
-  File Explorer's right-click actions
-- Recycle Bin that shows how much is in it and can empty it
+- Stacks for Downloads and any folder you add, fanning out the newest files,
+  with drag-out, drop-in and File Explorer's right-click actions
+- Recycle Bin whose icon shows whether it's empty, and that can empty it
 - Three ways to hide the dock: when covered, always, or never
-- Dark or light, six accent colours, optional blur
+- Dark, light, or automatic (following Windows' mode), six accent colours,
+  optional blur
 - Start with Windows
 - Updates itself from GitHub releases, after asking (you can turn this off)
 - A settings window with a live preview, plus a plain JSON settings file
@@ -218,7 +226,7 @@ choose **Restart BarDock** from the bar's menu.
 
 | Setting | Values |
 |---|---|
-| `theme` | `dark` or `light` |
+| `theme` | `dark`, `light` or `auto` (follows Windows' mode) |
 | `accent` | colour, e.g. `#3B82F6` |
 | `use24Hour` | `true` / `false` |
 | `showWindowTitle` | also show the window title next to the app name |
@@ -232,6 +240,7 @@ choose **Restart BarDock** from the bar's menu.
 | `dockPreviews` | window previews when hovering over an app |
 | `downloadsSort` | `date`, `name` or `kind` |
 | `pinned` | list of `{ "name", "path", "args", "match" }` |
+| `stacks` | folders after Downloads: list of `{ "path", "sort" }` |
 | `tray` | `false` leaves the tray icons with the Windows taskbar |
 | `trayGlassMenus` | `false` shows tray apps' own Windows-style menus |
 | `trayPinned` | tray icons kept in the bar, in order (`null` follows Windows) |
@@ -256,7 +265,7 @@ src/
   AppBar.cs                 reserves the top strip as a Windows app bar
   TaskbarHider.cs           hides and restores the Windows taskbar
   Dock.cs                   the dock: icons, magnify, drag, hiding
-  Folder.cs                 the Downloads folder that opens
+  Folder.cs                 a stack's folder, drawn so it can open
   FileDrag.cs               dragging files out, File Explorer style
   WindowPreview.cs          live window thumbnails above dock icons
   WindowTracker.cs          open windows and friendly app names

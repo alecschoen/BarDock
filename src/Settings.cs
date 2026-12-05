@@ -16,10 +16,17 @@ internal sealed class PinnedApp
     public string? Match { get; set; }
 }
 
+/// <summary>A folder kept in the dock next to Downloads; clicking it fans out its newest files.</summary>
+internal sealed class StackFolder
+{
+    public string Path { get; set; } = "";
+    public string Sort { get; set; } = "date";   // date | name | kind
+}
+
 /// <summary>Stored in %APPDATA%\BarDock\settings.json. Edit it and choose Restart from the bar's menu.</summary>
 internal sealed class Settings
 {
-    public string Theme { get; set; } = "dark";            // dark | light
+    public string Theme { get; set; } = "dark";            // dark | light | auto (follows Windows)
     public string Accent { get; set; } = "#3B82F6";
     public bool Use24Hour { get; set; } = true;
     public bool ShowWindowTitle { get; set; } = false;
@@ -33,6 +40,8 @@ internal sealed class Settings
     public bool DockPreviews { get; set; } = true;
     public string DownloadsSort { get; set; } = "date";   // date | name | kind
     public List<PinnedApp> Pinned { get; set; } = new();
+    /// <summary>Folders shown as stacks after Downloads.</summary>
+    public List<StackFolder> Stacks { get; set; } = new();
     /// <summary>Show the background apps (tray icons) in the bar. Off gives them back to the Windows taskbar's tray.</summary>
     public bool Tray { get; set; } = true;
     /// <summary>Show background apps' menus in the glass style (where they're ordinary Windows menus).</summary>
@@ -46,7 +55,28 @@ internal sealed class Settings
     /// <summary>For testing: where to read the newest release from instead of GitHub (a URL or a file).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? UpdateFeed { get; set; }
 
-    [JsonIgnore] public bool Dark => !string.Equals(Theme, "light", StringComparison.OrdinalIgnoreCase);
+    [JsonIgnore] public bool Dark => Theme.ToLowerInvariant() switch
+    {
+        "light" => false,
+        "auto" => !WindowsIsLight(),
+        _ => true,
+    };
+
+    [JsonIgnore] public bool AutoTheme => string.Equals(Theme, "auto", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether Windows is in light mode, as its taskbar and Start are ("Choose your Windows mode" in
+    /// Settings → Personalisation → Colours; that's the one a taskbar follows, not the apps' mode).
+    /// </summary>
+    public static bool WindowsIsLight()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("SystemUsesLightTheme") is int v && v != 0;
+        }
+        catch { return false; }
+    }
 
     public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BarDock");
     public static string FilePath => System.IO.Path.Combine(Folder, "settings.json");

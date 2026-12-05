@@ -90,6 +90,10 @@ internal sealed class TopBar : Window
     private readonly DispatcherTimer _fast = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer _slow = new() { Interval = TimeSpan.FromSeconds(3) };
     private DateTime _volumeShownAt = DateTime.MinValue;
+    // When music was last playing. Between songs most players briefly report "paused" or no song at all;
+    // the island keeps the song up through that gap instead of dropping to the clock and growing back.
+    private DateTime _musicSeenAt = DateTime.MinValue;
+    private const double MusicGraceSec = 3;
     private int _lastVol = -2; private bool _lastMute;
 
     private readonly FrameworkElement _idleC, _musicC, _volC, _idleE, _musicE;
@@ -242,7 +246,13 @@ internal sealed class TopBar : Window
 
         // ── Timers and events ──
         _clock.Tick += (_, _) => UpdateClock();
-        _fast.Tick += (_, _) => { PollVolume(); if (_expanded && _mode == Mode.Music) UpdateProgress(); };
+        _fast.Tick += (_, _) =>
+        {
+            PollVolume();
+            if (_expanded && _mode == Mode.Music) UpdateProgress();
+            // The gap between songs is over and nothing started: now drop back to the clock.
+            if (_mode == Mode.Music && !_hub.Media.IsPlaying && (DateTime.Now - _musicSeenAt).TotalSeconds >= MusicGraceSec) UpdateIsland();
+        };
         _slow.Tick += (_, _) => { UpdateStatus(); UpdateDesktops(); };
         _hub.Changed += OnHubChanged;
         _hub.Media.Changed += UpdateIsland;
@@ -731,7 +741,10 @@ internal sealed class TopBar : Window
     {
         var media = _hub.Media;
         bool volumeRecent = (DateTime.Now - _volumeShownAt).TotalSeconds < 1.8;
-        _mode = volumeRecent ? Mode.Volume : media.HasMedia && media.IsPlaying ? Mode.Music : Mode.Idle;
+        bool playing = media.HasMedia && media.IsPlaying;
+        if (playing) _musicSeenAt = DateTime.Now;
+        bool lingering = !playing && _songTitle.Text.Length > 0 && (DateTime.Now - _musicSeenAt).TotalSeconds < MusicGraceSec;
+        _mode = volumeRecent ? Mode.Volume : playing || lingering ? Mode.Music : Mode.Idle;
 
         // Fill in the music parts
         if (media.HasMedia)
@@ -749,7 +762,7 @@ internal sealed class TopBar : Window
         FrameworkElement panel;
         double w, h;
         bool big = _expanded && _mode != Mode.Volume;
-        if (big && media.HasMedia) { panel = _musicE; w = 380; h = 150; }
+        if (big && (media.HasMedia || lingering)) { panel = _musicE; w = 380; h = 150; }
         else if (big) { panel = _idleE; w = 340; h = 96; }
         else
         {

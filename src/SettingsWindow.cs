@@ -26,7 +26,7 @@ internal sealed class SettingsWindow : Window
     public static string StartedWith = "";
 
     public static string RestartKey(Settings s) =>
-        string.Join("|", s.Theme, s.Accent, s.Blur, s.HideTaskbar, s.ShowDock, s.DockIconSize, s.Tray, s.ShowWindowTitle);
+        string.Join("|", s.Dark, s.Accent, s.Blur, s.HideTaskbar, s.ShowDock, s.DockIconSize, s.Tray, s.ShowWindowTitle);
 
     public static void Open(Hub hub)
     {
@@ -223,7 +223,8 @@ internal sealed class SettingsWindow : Window
                     })));
                 break;
             case "look":
-                Add(Row("Theme", null, Segments(new[] { ("dark", "Dark"), ("light", "Light") }, _s.Dark ? "dark" : "light", k => _s.Theme = k)));
+                Add(Row("Theme", _s.AutoTheme ? "Follows Windows: " + (_s.Dark ? "dark" : "light") + " right now" : null,
+                    Segments(new[] { ("auto", "Automatic"), ("dark", "Dark"), ("light", "Light") }, _s.AutoTheme ? "auto" : _s.Dark ? "dark" : "light", k => _s.Theme = k)));
                 Add(Row("Accent colour", null, Swatches()));
                 Add(Toggle("Glass blur", "Blurs what is behind the bar, the dock and menus", _s.Blur, on => _s.Blur = on));
                 break;
@@ -246,8 +247,9 @@ internal sealed class SettingsWindow : Window
                     App.Current_.DockWindow?.PinsChanged();
                 }));
                 Add(Toggle("Window previews on hover", null, _s.DockPreviews, on => _s.DockPreviews = on));
-                Add(Row("Downloads fan order", null, Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
+                Add(Row("Downloads order", "The order files fan out in; each stack has its own in its right-click menu", Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
                 Add(AppsRow());
+                Add(StacksRow());
                 break;
             case "tray":
                 Add(Toggle("Show background apps in the bar", "Off hands them back to the Windows tray", _s.Tray, on => _s.Tray = on));
@@ -434,6 +436,72 @@ internal sealed class SettingsWindow : Window
         return Ui.Row(6, minus, track, plus, value);
     }
 
+    // ───────────────────────── the dock's stacks ─────────────────────────
+
+    private StackPanel StacksRow()
+    {
+        var box = new StackPanel { Margin = new Thickness(14, 10, 14, 12) };
+        var head = new DockPanel { LastChildFill = true };
+        var add = TextButton("Add a folder…", AddStack);
+        add.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(add, System.Windows.Controls.Dock.Right);
+        head.Children.Add(add);
+        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        titles.Children.Add(Ui.Text("Stacks", _fg, 13));
+        var note = Ui.Text("Folders next to Downloads that fan out their newest files. You can also drag a folder onto the dock, right of the divider.", _sub, 11.5);
+        note.TextWrapping = TextWrapping.Wrap;
+        note.Margin = new Thickness(0, 2, 12, 8);
+        titles.Children.Add(note);
+        head.Children.Add(titles);
+        box.Children.Add(head);
+        foreach (var st in _s.Stacks.ToList())
+        {
+            var icon = new Border { Width = 24, Height = 24, Margin = new Thickness(4, 0, 10, 0), Child = new FolderIcon(FolderIcon.GlyphFor(st.Path)) };
+            var remove = Ui.Button(Icons.Line(MenuIcons.Close, 13, _sub, 1.8), _t, () =>
+            {
+                _s.Stacks.Remove(st);
+                _s.Save();
+                App.Current_.DockWindow?.PinsChanged();
+                Render();
+            }, "Remove " + Launcher.FolderName(st.Path) + " from the dock", 30);
+            remove.CornerRadius = new CornerRadius(7);
+            var d = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(icon, System.Windows.Controls.Dock.Left);
+            DockPanel.SetDock(remove, System.Windows.Controls.Dock.Right);
+            d.Children.Add(icon);
+            d.Children.Add(remove);
+            var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            names.Children.Add(Ui.Text(Launcher.FolderName(st.Path), _fg, 13));
+            var where = Ui.Text(st.Path, _sub, 11);
+            where.TextTrimming = TextTrimming.CharacterEllipsis;
+            names.Children.Add(where);
+            d.Children.Add(names);
+            box.Children.Add(new Border
+            {
+                Child = d, Padding = new Thickness(8, 4, 4, 4), Margin = new Thickness(0, 0, 0, 4), CornerRadius = new CornerRadius(8),
+                Background = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.04)),
+            });
+        }
+        return box;
+    }
+
+    private void AddStack()
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Keep a folder in the dock", Multiselect = true };
+        if (dlg.ShowDialog(this) != true) return;
+        string dl = Launcher.Downloads.TrimEnd('\\');
+        foreach (var f in dlg.FolderNames)
+        {
+            string path = f.Length == 2 && f[1] == ':' ? f + "\\" : f;
+            if (string.Equals(path.TrimEnd('\\'), dl, StringComparison.OrdinalIgnoreCase)
+                || _s.Stacks.Any(x => string.Equals(x.Path.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) continue;
+            _s.Stacks.Add(new StackFolder { Path = path });
+        }
+        _s.Save();
+        App.Current_.DockWindow?.PinsChanged();
+        Render();
+    }
+
     // ───────────────────────── the dock's apps ─────────────────────────
 
     private StackPanel AppsRow()
@@ -591,6 +659,11 @@ internal sealed class SettingsWindow : Window
             }
             icons.Children.Add(new Border { Width = 1, Height = size * 0.8, Background = line, Margin = new Thickness(6, 0, 6, size * 0.1 + 6), VerticalAlignment = VerticalAlignment.Bottom });
             icons.Children.Add(DockSlot(new FolderIcon { Width = size * bump[Math.Min(i, 6)], Height = size * bump[Math.Min(i, 6)] }, null, i));
+            foreach (var st in _s.Stacks.Take(3))
+            {
+                i++;
+                icons.Children.Add(DockSlot(new FolderIcon(FolderIcon.GlyphFor(st.Path)) { Width = size * bump[Math.Min(i, 6)], Height = size * bump[Math.Min(i, 6)] }, null, i));
+            }
             var dock = new Border
             {
                 Background = dockBg, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Math.Round(size * 0.42) + 4),

@@ -112,6 +112,25 @@ internal static class Launcher
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHQueryRecycleBin(string? root, ref SHQUERYRBINFO info);
 
+    /// <summary>
+    /// The Recycle Bin's two icons, empty and full: the user's own choice (Desktop icon settings) if they
+    /// changed it, else Windows' (imageres.dll, the same ones Explorer shows).
+    /// </summary>
+    public static (string empty, string full) RecycleBinIcons()
+    {
+        const string clsid = @"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon";
+        string? empty = null, full = null;
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\" + clsid))
+            { empty = k?.GetValue("empty") as string; full = k?.GetValue("full") as string; }
+            using (var k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(clsid))
+            { empty ??= k?.GetValue("Empty") as string; full ??= k?.GetValue("Full") as string; }
+        }
+        catch { }
+        return (empty ?? @"%SystemRoot%\System32\imageres.dll,-55", full ?? @"%SystemRoot%\System32\imageres.dll,-54");
+    }
+
     /// <summary>How many items are in the Recycle Bin (all drives) and their total size in bytes.</summary>
     public static (long items, long bytes) RecycleBinInfo()
     {
@@ -129,9 +148,12 @@ internal static class Launcher
     }
 
     /// <summary>The newest files in Downloads, ordered by <paramref name="sort"/> (date, name or kind).</summary>
-    public static List<FileSystemInfo> RecentDownloads(int count, string sort)
+    public static List<FileSystemInfo> RecentDownloads(int count, string sort) => RecentFiles(Downloads, count, sort);
+
+    /// <summary>The newest files in a folder, ordered by <paramref name="sort"/> (date, name or kind).</summary>
+    public static List<FileSystemInfo> RecentFiles(string folder, int count, string sort)
     {
-        var list = RecentDownloads(count);
+        var list = RecentFiles(folder, count);
         return sort switch
         {
             "name" => list.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToList(),
@@ -140,12 +162,12 @@ internal static class Launcher
         };
     }
 
-    /// <summary>The newest files in Downloads, newest first.</summary>
-    public static List<FileSystemInfo> RecentDownloads(int count)
+    /// <summary>The newest files in a folder, newest first, leaving out hidden files and unfinished downloads.</summary>
+    public static List<FileSystemInfo> RecentFiles(string folder, int count)
     {
         try
         {
-            var dir = new DirectoryInfo(Downloads);
+            var dir = new DirectoryInfo(folder);
             return dir.EnumerateFileSystemInfos()
                 .Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0
                          && !f.Name.EndsWith(".crdownload", StringComparison.OrdinalIgnoreCase)
@@ -156,6 +178,53 @@ internal static class Launcher
                 .Take(count)
                 .ToList();
         }
-        catch (Exception ex) { Log.Write("downloads: " + ex.Message); return new(); }
+        catch (Exception ex) { Log.Write("stack " + folder + ": " + ex.Message); return new(); }
+    }
+
+    /// <summary>How many visible things a folder holds.</summary>
+    public static int CountItems(string folder)
+    {
+        try { return new DirectoryInfo(folder).EnumerateFileSystemInfos().Count(f => (f.Attributes & FileAttributes.Hidden) == 0); }
+        catch { return 0; }
+    }
+
+    /// <summary>A folder's name for the dock: "Documents", or the drive ("C:") for a drive's root.</summary>
+    public static string FolderName(string folder)
+    {
+        string n = Path.GetFileName(folder.TrimEnd('\\', '/'));
+        return n.Length > 0 ? n : folder.TrimEnd('\\', '/');
+    }
+
+    /// <summary>
+    /// Put files into a folder the way Explorer does when you drop them: moved on the same drive, copied
+    /// to another one. Windows shows its own progress and "replace or skip" questions.
+    /// </summary>
+    public static void MoveInto(IEnumerable<string> paths, string folder)
+    {
+        string root = Path.GetPathRoot(Path.GetFullPath(folder)) ?? "";
+        foreach (var p in paths)
+        {
+            try
+            {
+                string full = Path.GetFullPath(p).TrimEnd('\\');
+                string target = Path.Combine(folder, Path.GetFileName(full));
+                if (string.Equals(Path.GetDirectoryName(full), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue; // already there
+                if ((folder.TrimEnd('\\') + "\\").StartsWith(full + "\\", StringComparison.OrdinalIgnoreCase)) continue;          // into itself
+                bool sameDrive = string.Equals(Path.GetPathRoot(full), root, StringComparison.OrdinalIgnoreCase);
+                const Microsoft.VisualBasic.FileIO.UIOption ui = Microsoft.VisualBasic.FileIO.UIOption.AllDialogs;
+                const Microsoft.VisualBasic.FileIO.UICancelOption cancel = Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing;
+                if (Directory.Exists(full))
+                {
+                    if (sameDrive) Microsoft.VisualBasic.FileIO.FileSystem.MoveDirectory(full, target, ui, cancel);
+                    else Microsoft.VisualBasic.FileIO.FileSystem.CopyDirectory(full, target, ui, cancel);
+                }
+                else if (File.Exists(full))
+                {
+                    if (sameDrive) Microsoft.VisualBasic.FileIO.FileSystem.MoveFile(full, target, ui, cancel);
+                    else Microsoft.VisualBasic.FileIO.FileSystem.CopyFile(full, target, ui, cancel);
+                }
+            }
+            catch (Exception ex) { Log.Write("move " + p + ": " + ex.Message); }
+        }
     }
 }
