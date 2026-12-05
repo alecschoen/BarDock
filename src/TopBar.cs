@@ -469,6 +469,14 @@ internal sealed class TopBar : Window
         _trayDropOut = false;
     }
 
+    /// <summary>Where a card that comes up on its own hangs from: under the left pill (screen pixels).</summary>
+    internal (int x, int y, double scale) CardAnchor()
+    {
+        var mon = PrimaryMonitor().rcMonitor;
+        double bottom = _attach.Target > 0.5 ? BarH : FloatTop + FloatH;
+        return (mon.Left + (int)Math.Round(40 * _scale), mon.Top + (int)Math.Round((bottom + 6) * _scale), _scale);
+    }
+
     private void ShowMenu()
     {
         if (_hwnd == IntPtr.Zero) return;

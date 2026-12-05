@@ -41,6 +41,10 @@ internal sealed class Settings
     public List<string>? TrayPinned { get; set; }
     /// <summary>The order of the other tray icons in the Background apps card.</summary>
     public List<string> TrayOrder { get; set; } = new();
+    /// <summary>Look for a new version on GitHub once a day and offer it.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>For testing: where to read the newest release from instead of GitHub (a URL or a file).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? UpdateFeed { get; set; }
 
     [JsonIgnore] public bool Dark => !string.Equals(Theme, "light", StringComparison.OrdinalIgnoreCase);
 

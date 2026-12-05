@@ -6,7 +6,8 @@
 #   Scripts/build.sh small    the one that needs the .NET 10 Desktop Runtime (~7 MB)
 #
 # The zips land in dist/ as BarDock-<version>.zip and BarDock-<version>-small.zip, each holding
-# BarDock/BarDock.exe and BarDock/README.md. The version comes from <Version> in BarDock.csproj.
+# BarDock/BarDock.exe and BarDock/README.md, plus BarDock-<version>-SHA256SUMS.txt for the updater.
+# The version comes from <Version> in BarDock.csproj.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -39,3 +40,8 @@ if [[ "$which" == all || "$which" == small ]]; then
     -p:PublishSingleFile=true -p:DebugType=none -o out/small
   zip_it out/small "BarDock-$version-small.zip"
 fi
+
+# Checksums for this version's zips. Upload this file with every release: BarDock's updater checks the
+# download against it and refuses an update without it.
+( cd dist && sha256sum $(ls "BarDock-$version.zip" "BarDock-$version-small.zip" 2>/dev/null) > "BarDock-$version-SHA256SUMS.txt" )
+echo "dist/BarDock-$version-SHA256SUMS.txt"

@@ -37,7 +37,9 @@ internal sealed class SettingsWindow : Window
             return;
         }
         _open = new SettingsWindow(hub);
-        _open.Closed += (_, _) => _open = null;
+        Action refresh = () => { if (_open is { } w && w._section == "general") w.Render(); };
+        Updater.Changed += refresh;
+        _open.Closed += (_, _) => { _open = null; Updater.Changed -= refresh; };
         _open.Show();
         _open.Activate();
     }
@@ -204,6 +206,15 @@ internal sealed class SettingsWindow : Window
                     try { App.StartsWithWindows = on; } catch (Exception ex) { Log.Write("run key: " + ex.Message); }
                 }));
                 Add(Toggle("Hide the Windows taskbar", "The bar and dock take its place; quitting BarDock brings it back", _s.HideTaskbar, on => _s.HideTaskbar = on));
+                Add(Toggle("Check for updates", "Looks for a new version on GitHub once a day and offers it", _s.CheckForUpdates, on =>
+                {
+                    _s.CheckForUpdates = on;
+                    Updater.SettingChanged();
+                }));
+                Add(Row("Version " + Updater.Show(Updater.Current), Updater.Status,
+                    Updater.Available is { } update
+                        ? TextButton("Update to " + Updater.Show(update.Version), () => Updater.Install(update))
+                        : TextButton(Updater.Busy ? "Checking…" : "Check now", () => _ = Updater.CheckAsync(offer: false))));
                 Add(Row("Settings file", "Everything here, as text, for anything this window doesn't cover",
                     TextButton("Open", () =>
                     {

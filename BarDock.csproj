@@ -22,6 +22,10 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The updater fetches the same kind of download: the full one (with .NET) or the small one -->
+    <AssemblyMetadata Include="SelfContained" Value="$(SelfContained)" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Hosts the Windows notification area (tray icons), as RetroBar and Cairo do. Apache-2.0. -->
     <PackageReference Include="ManagedShell" Version="0.0.374" />
   </ItemGroup>

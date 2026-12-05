@@ -130,12 +130,16 @@ remove one.
 - Three ways to hide the dock: when covered, always, or never
 - Dark or light, six accent colours, optional blur
 - Start with Windows
+- Updates itself from GitHub releases, after asking (you can turn this off)
 - A settings window with a live preview, plus a plain JSON settings file
 
 ## Privacy
 
-- Everything happens on your PC. BarDock has no network access of any
-  kind: no analytics, no crash reporter, no updater.
+- Everything happens on your PC. The only thing BarDock sends over the
+  network is the update check below: no analytics, no crash reporter.
+- Once a day it asks GitHub for the newest BarDock release. The request
+  carries BarDock's version and nothing about you. Turn it off with
+  **Settings → General → Check for updates**.
 - It reads window titles, the tray icons and the "now playing" information
   to show them, and keeps none of it.
 - Settings are kept in `%APPDATA%\BarDock\settings.json` and problems are
@@ -160,6 +164,20 @@ Download a zip from [Releases](../../releases), or build it yourself (below).
 3. The taskbar disappears. The bar appears at the top and the dock at the
    bottom.
 
+### Updates
+
+When a new release is out, a small card under the bar offers it:
+**Update and restart**, **What's new** or **Later**. It doesn't take the
+keyboard from what you're doing, and clicking anywhere else puts it away. The
+bar's menu and **Settings → General** keep offering it until you update.
+
+Updating downloads the same kind of zip you have (full or small), checks it
+against the release's SHA-256 list, swaps the exe and restarts BarDock. Keep
+BarDock in a folder you can write to; in a read-only folder such as
+`C:\Program Files` it opens the download page instead.
+
+### Stopping it
+
 To stop it, right-click the bar and choose **Quit BarDock**. That also brings
 the taskbar back. If the bar is gone but the taskbar is still hidden, run
 `BarDock.exe --restore-taskbar`, or restart Explorer from Task Manager.
@@ -175,6 +193,14 @@ Scripts/build.sh small    # needs the .NET 10 Desktop Runtime (~7 MB)
 The zips land in `dist/` as `BarDock-<version>.zip` and
 `BarDock-<version>-small.zip`. The version comes from `<Version>` in
 `BarDock.csproj`. Each zip holds `BarDock/BarDock.exe` and this README.
+The script also writes `BarDock-<version>-SHA256SUMS.txt`.
+
+To publish a release, tag it `v<version>` and upload all three files. The
+updater refuses a release without the checksum file:
+
+```bash
+gh release create v0.10 dist/BarDock-0.10.zip dist/BarDock-0.10-small.zip dist/BarDock-0.10-SHA256SUMS.txt
+```
 
 To build by hand instead:
 
@@ -210,6 +236,7 @@ choose **Restart BarDock** from the bar's menu.
 | `trayGlassMenus` | `false` shows tray apps' own Windows-style menus |
 | `trayPinned` | tray icons kept in the bar, in order (`null` follows Windows) |
 | `trayOrder` | the order of the other icons in the Background apps card |
+| `checkForUpdates` | look for a new version once a day (`true` / `false`) |
 
 `path` in a pin can be an `.exe`, a `.lnk` shortcut, a folder,
 `shell:AppsFolder\<app id>` for Store apps, or a URI such as `ms-settings:`.
@@ -247,6 +274,7 @@ src/
   Theme.cs, Ui.cs, Anim.cs  colours, UI helpers, easing
   Backdrop.cs, Native.cs    blur and Win32 calls
   MouseHook.cs              clicks outside BarDock's windows
+  Updater.cs                checks GitHub releases, downloads, swaps the exe
 Scripts/build.sh            builds and zips both versions
 docs/images/                icon and screenshots
 ```

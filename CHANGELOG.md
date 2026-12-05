@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Updates itself.** Once a day BarDock asks GitHub for the newest release
+  and, if it's newer, offers it in a card under the bar (Update and restart,
+  What's new, Later). Updating downloads the matching zip, checks its SHA-256,
+  swaps the exe and restarts. Turn it off in Settings → General, where you can
+  also check now.
 - **The dock moves even with magnify off.** Icons rise in a gentle wave that
   follows the mouse: the one under it rises most and its neighbours a little.
   Nothing changes size, so icons never shift sideways. The settings preview

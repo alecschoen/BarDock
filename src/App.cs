@@ -51,6 +51,10 @@ public sealed class App : Application
     private TopBar? _bar;
     private Dock? _dock;
     internal Dock? DockWindow => _dock;
+    internal Hub? HubRef => _hub;
+
+    /// <summary>Where cards that come up on their own hang from: under the bar's left pill (screen pixels).</summary>
+    internal (int x, int y, double scale) CardAnchor() => _bar?.CardAnchor() ?? (40, 52, 1);
     private TaskbarHider? _hider;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -108,6 +112,7 @@ public sealed class App : Application
         }), DispatcherPriority.Background);
         SystemEvents.SessionEnding += (_, _) => _hider?.Stop();
         Log.Write("started " + typeof(App).Assembly.GetName().Version);
+        Updater.Start(settings);
     }
 
     /// <summary>Explorer was restarted: hide the new taskbar and reserve the top strip again.</summary>
@@ -143,9 +148,10 @@ public sealed class App : Application
         Shutdown();
     }
 
-    internal void Restart()
+    /// <param name="exe">Which exe to start; after an update the running one has been renamed.</param>
+    internal void Restart(string? exe = null)
     {
-        var exe = Environment.ProcessPath;
+        exe ??= Environment.ProcessPath;
         Quit();
         if (exe != null) Process.Start(new ProcessStartInfo(exe, "--restarted") { UseShellExecute = false });
     }
@@ -176,6 +182,11 @@ public sealed class App : Application
         string version = typeof(App).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}" : "";
         m.Header(Ui.Logo(30), "BarDock", "Top bar and dock · " + version);
         m.Separator();
+        if (Updater.Available is { } update && s.CheckForUpdates)
+        {
+            m.Item($"Update to {Updater.Show(update.Version)}", MenuIcons.Update, () => Updater.Install(update), note: "Downloads it and restarts BarDock");
+            m.Separator();
+        }
         bool startup = false;
         try { startup = StartsWithWindows; } catch { }
         m.Toggle("Start with Windows", MenuIcons.Boot, startup, on =>

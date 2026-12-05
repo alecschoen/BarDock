@@ -22,6 +22,7 @@ internal static class MenuIcons
     public const string Open = "M7 17L17 7M9 7h8v8";
     public const string Trash = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6";
     public const string Gear = "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1";
+    public const string Update = "M12 4v11M7 10l5 5l5-5M5 20h14";
     public const string Restart = "M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5";
     public const string Power = "M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0";
     public const string Boot = "M4 6h16v12H4zM8 10l3 2-3 2M13 14h3";
@@ -136,7 +137,7 @@ internal sealed class GlassMenu : Window
         SourceInitialized += (_, _) =>
         {
             _hwnd = new WindowInteropHelper(this).Handle;
-            MakeToolWindow(_hwnd, noActivate: false);
+            MakeToolWindow(_hwnd, noActivate: Quiet);
             int pref = 1;
             DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
         };
@@ -379,12 +380,16 @@ internal sealed class GlassMenu : Window
         Layout();
         var slide = new TranslateTransform(0, above ? 6 : -6);
         _root.RenderTransform = slide;
+        ShowActivated = !Quiet;
         Show();
         Layout(); // again now the window exists: sets its exact pixel size and the blur
         // Take the keyboard while open (Esc, arrows), like any menu.
-        Activate();
-        SetForegroundWindow(_hwnd);
-        Focus();
+        if (!Quiet)
+        {
+            Activate();
+            SetForegroundWindow(_hwnd);
+            Focus();
+        }
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
@@ -401,6 +406,10 @@ internal sealed class GlassMenu : Window
     private int _anchorX, _edgeY;
     private bool _above, _alignRight;
     private double _scale = 1;
+
+    /// <summary>A card that appears on its own (the update offer): it doesn't take the keyboard from the app
+    /// you're in, and clicking anywhere else puts it away.</summary>
+    public bool Quiet { get; init; }
 
     /// <summary>Put things in the menu that aren't rows (the Background apps card uses this).</summary>
     public void AddContent(UIElement e) => _list.Children.Add(e);
