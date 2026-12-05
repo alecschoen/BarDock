@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <!-- ManagedShell (tray hosting) uses a few Windows Forms types -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>BarDock</AssemblyName>
+    <RootNamespace>BarDock</RootNamespace>
+    <Version>0.9.0</Version>
+    <!-- Built-in COM interop is used for Core Audio and shell icons -->
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <!-- WPF app: the Windows Forms DPI advice does not apply -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Hosts the Windows notification area (tray icons), as RetroBar and Cairo do. Apache-2.0. -->
+    <PackageReference Include="ManagedShell" Version="0.0.374" />
+  </ItemGroup>
+</Project>

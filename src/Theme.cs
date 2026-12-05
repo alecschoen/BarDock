@@ -1,0 +1,138 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace BarDock;
+
+/// <summary>Colours and icons, matching mockup D4.</summary>
+internal sealed class Theme
+{
+    public Color Fg, Sub, Line, PillBg, BarBg, DockBg, Accent, Dim, Tooltip;
+
+    public Theme(Settings s)
+    {
+        bool dark = s.Dark;
+        bool blur = s.Blur;
+        Accent = Parse(s.Accent, Color.FromRgb(0x3B, 0x82, 0xF6));
+        if (dark)
+        {
+            Fg = Color.FromRgb(0xF5, 0xF5, 0xF7);
+            Sub = Color.FromArgb(150, 255, 255, 255);
+            Line = Color.FromArgb(36, 255, 255, 255);
+            PillBg = Color.FromArgb((byte)(blur ? 160 : 225), 30, 30, 40);
+            BarBg = Color.FromArgb((byte)(blur ? 220 : 240), 26, 26, 34);
+            DockBg = Color.FromArgb((byte)(blur ? 130 : 220), 40, 40, 52);
+            Dim = Color.FromArgb(90, 255, 255, 255);
+            Tooltip = Color.FromArgb(235, 30, 30, 40);
+        }
+        else
+        {
+            Fg = Color.FromRgb(0x11, 0x18, 0x27);
+            Sub = Color.FromArgb(140, 0, 0, 0);
+            Line = Color.FromArgb(31, 0, 0, 0);
+            PillBg = Color.FromArgb((byte)(blur ? 190 : 235), 248, 248, 252);
+            BarBg = Color.FromArgb((byte)(blur ? 235 : 245), 240, 240, 246);
+            DockBg = Color.FromArgb((byte)(blur ? 120 : 220), 255, 255, 255);
+            Dim = Color.FromArgb(77, 0, 0, 0);
+            Tooltip = Color.FromArgb(240, 248, 248, 252);
+        }
+    }
+
+    private static Color Parse(string hex, Color fallback)
+    {
+        try { return (Color)ColorConverter.ConvertFromString(hex); } catch { return fallback; }
+    }
+
+    public static Color Lerp(Color a, Color b, double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return Color.FromArgb(
+            (byte)Math.Round(a.A + (b.A - a.A) * t), (byte)Math.Round(a.R + (b.R - a.R) * t),
+            (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
+    }
+
+    public static Color WithAlpha(Color c, double factor) => Color.FromArgb((byte)Math.Round(c.A * Math.Clamp(factor, 0, 1)), c.R, c.G, c.B);
+
+    public static SolidColorBrush Brush(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+}
+
+/// <summary>Line icons on a 24×24 grid (same drawings as the mockup).</summary>
+internal static class Icons
+{
+    public const string Wifi = "M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0";
+    public const string WifiDot = "M11 19.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0";
+    public const string Ethernet = "M4 14h16v6H4zM8 14v-4h8v4M12 10V4M8 17h.01M12 17h.01M16 17h.01";
+    public const string Offline = "M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M3 3l18 18";
+    public const string Volume = "M4 9h4l5-4v14l-5-4H4z M16.5 8.5a5 5 0 0 1 0 7";
+    public const string VolumeLoud = "M4 9h4l5-4v14l-5-4H4z M16.5 8.5a5 5 0 0 1 0 7 M19 6a8.5 8.5 0 0 1 0 12";
+    public const string Mute = "M4 9h4l5-4v14l-5-4H4z M17 9l5 6M22 9l-5 6";
+    public const string Search = "M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M20 20l-4.5-4.5";
+    public const string Bell = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0";
+    public const string Music = "M9 18V5l11-2v13 M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M14 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";
+    public const string Prev = "M20 4v16L9 12z M5 4h2.5v16H5z";
+    public const string Next = "M4 4v16l11-8z M16.5 4H19v16h-2.5z";
+    public const string Play = "M7 4v16l13-8z";
+    public const string Pause = "M6 4h4v16H6z M14 4h4v16h-4z";
+    public const string Folder = "M3 6h6l2 2h10v11H3z";
+    public const string Trash = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6";
+    public const string Grid = "M2 2h7v7H2z M15 2h7v7h-7z M2 15h7v7H2z M15 15h7v7h-7z";
+
+    /// <summary>Scale a 24×24 drawing to <paramref name="size"/>, keeping the grid (so all icons line up).</summary>
+    private static Geometry Scaled(string data, double size)
+    {
+        var g = Geometry.Parse(data).Clone();
+        g.Transform = new ScaleTransform(size / 24.0, size / 24.0);
+        g.Freeze();
+        return g;
+    }
+
+    /// <summary>A stroked line icon. The stroke width is in screen units.</summary>
+    public static Path Line(string data, double size, Brush stroke, double thickness = 1.6)
+    {
+        return new Path
+        {
+            Data = Scaled(data, size), Stroke = stroke, StrokeThickness = thickness,
+            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            Width = size, Height = size, Stretch = Stretch.None,
+        };
+    }
+
+    /// <summary>A filled icon.</summary>
+    public static Path Fill(string data, double size, Brush fill)
+    {
+        return new Path { Data = Scaled(data, size), Fill = fill, Width = size, Height = size, Stretch = Stretch.None };
+    }
+
+    /// <summary>The four-dot Start button.</summary>
+    public static UIElement StartDots(double size, Brush fill)
+    {
+        var g = new Canvas { Width = size, Height = size };
+        double r = size * 0.15, a = size * 0.25, b = size * 0.75;
+        foreach (var (x, y) in new[] { (a, a), (b, a), (a, b), (b, b) })
+        {
+            var e = new Ellipse { Width = r * 2, Height = r * 2, Fill = fill };
+            Canvas.SetLeft(e, x - r); Canvas.SetTop(e, y - r);
+            g.Children.Add(e);
+        }
+        return g;
+    }
+
+    /// <summary>A battery outline filled to <paramref name="percent"/>.</summary>
+    public static UIElement Battery(int percent, bool charging, Brush fg, Brush accent)
+    {
+        var root = new Grid { Width = 25, Height = 13 };
+        root.Children.Add(new Border { Width = 22, Height = 12, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(3.5), BorderBrush = fg, BorderThickness = new Thickness(1.2), Opacity = 0.9 });
+        root.Children.Add(new Border { Width = 2, Height = 4, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0.5, 0), CornerRadius = new CornerRadius(0, 1, 1, 0), Background = fg, Opacity = 0.6 });
+        double w = Math.Max(1.5, 17 * Math.Clamp(percent, 0, 100) / 100.0);
+        var low = percent <= 20 && !charging;
+        root.Children.Add(new Border
+        {
+            Width = w, Height = 7.5, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2.5, 0, 0, 0),
+            CornerRadius = new CornerRadius(1.8),
+            Background = low ? Theme.Brush(Color.FromRgb(0xEF, 0x44, 0x44)) : charging ? Theme.Brush(Color.FromRgb(0x22, 0xC5, 0x5E)) : fg,
+        });
+        return root;
+    }
+}

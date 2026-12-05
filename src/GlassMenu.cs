@@ -1,0 +1,478 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using static BarDock.Native;
+
+namespace BarDock;
+
+/// <summary>Line icons used in the menus (24×24 grid, same drawings as the mockup).</summary>
+internal static class MenuIcons
+{
+    public const string Plus = "M12 5v14M5 12h14";
+    public const string Pin = "M9 4h6l-1 6 3 3H7l3-3zM12 13v7";
+    public const string Folder = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
+    public const string Close = "M6 6l12 12M18 6L6 18";
+    public const string Open = "M7 17L17 7M9 7h8v8";
+    public const string Trash = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6";
+    public const string Gear = "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1";
+    public const string Restart = "M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5";
+    public const string Power = "M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0";
+    public const string Boot = "M4 6h16v12H4zM8 10l3 2-3 2M13 14h3";
+    public const string Magnify = "M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM14.5 14.5L20 20M10 7v6M7 10h6";
+    public const string Check = "M5 12.5l4.5 4.5L19 7.5";
+    public const string Bar = "M4 5h16v3H4zM7 19h10";
+    public const string Download = "M12 10v6M9 13l3 3 3-3";
+    public const string Tray = "M6 15l6-6 6 6M4 20h16";
+    public const string Copy = "M9 9h10v11H9zM5 15V4h10";
+}
+
+/// <summary>
+/// The right-click menu from mockup D4: the same dark glass as the bar, a header with the app's icon,
+/// rows that light up in the accent colour, switches for on/off settings, ticks for choices,
+/// and dimmed shortcuts on the right. It closes on a click anywhere else, on Esc, or when you pick something.
+/// </summary>
+internal sealed class GlassMenu : Window
+{
+    public static GlassMenu? Current { get; private set; }
+
+    private const double Margin_ = 24;   // room around the card for its shadow
+    private const double Radius = 12;
+
+    private readonly Theme _t;
+    private readonly bool _blur;
+    private readonly double _width;
+    private readonly StackPanel _list = new();
+    private readonly Border _card = new();
+    private readonly Border _shadow = new();
+    private readonly Grid _root = new();
+    private readonly Brush _fg, _sub, _white, _whiteSub, _red;
+    private readonly List<Row> _rows = new();
+    private int _hi = -1;
+    private IntPtr _hwnd;
+    private Backdrop? _backdrop;
+    private IDisposable? _hook;
+    private bool _closing;
+    private RECT _cardPx;
+
+    /// <summary>
+    /// A menu that stays open under menus opened from it (the Background apps card: right-click an app there
+    /// and its menu opens on top, with the card still behind it).
+    /// </summary>
+    public bool HostsMenus { get; set; }
+    private GlassMenu? _parent, _child;
+    private DateTime _holdUntil;
+
+    /// <summary>Stay open for a moment even if another window takes the focus (an app's own menu opening).</summary>
+    public void HoldOpen(TimeSpan time) => _holdUntil = DateTime.Now + time;
+
+    private sealed class Row
+    {
+        public Border Box = null!;
+        public bool Enabled;
+        public bool Danger;
+        public Action? Invoke;
+        public readonly List<(TextBlock tb, Brush normal, Brush hover)> Texts = new();
+        public readonly List<(Shape s, Brush normal, Brush hover)> Shapes = new();
+        public Border? Switch;
+    }
+
+    public GlassMenu(Theme t, bool blur, double width = 264)
+    {
+        _t = t; _blur = blur; _width = width;
+        _fg = Theme.Brush(t.Fg);
+        _sub = Theme.Brush(t.Sub);
+        _white = Brushes.White;
+        _whiteSub = Theme.Brush(Color.FromArgb(200, 255, 255, 255));
+        bool dark = t.Fg.R > 128;
+        _red = Theme.Brush(dark ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0xDC, 0x26, 0x26));
+
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        Topmost = true;
+        ResizeMode = ResizeMode.NoResize;
+        FontFamily = Ui.Font;
+        FontSize = 13;
+        UseLayoutRounding = true;
+        Title = "BarDock menu";
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+
+        var bg = dark ? Color.FromArgb((byte)(blur ? 205 : 245), 32, 32, 42) : Color.FromArgb((byte)(blur ? 220 : 248), 250, 250, 253);
+        _card.Width = width;
+        _card.Padding = new Thickness(5);
+        _card.CornerRadius = new CornerRadius(Radius);
+        _card.Background = Theme.Brush(bg);
+        _card.BorderBrush = Theme.Brush(t.Line);
+        _card.BorderThickness = new Thickness(1);
+        _card.Child = _list;
+
+        // The shadow is its own shape behind the card, so the text stays crisp.
+        _shadow.CornerRadius = new CornerRadius(Radius);
+        _shadow.Background = Theme.Brush(Color.FromArgb(255, 0, 0, 0));
+        _shadow.Opacity = 0.42;
+        _shadow.Effect = new DropShadowEffect { BlurRadius = 34, ShadowDepth = 10, Direction = 270, Opacity = 1, Color = Colors.Black };
+        _shadow.Margin = new Thickness(Margin_ + 6, Margin_ + 6, Margin_ + 6, Margin_ + 2);
+
+        _card.Margin = new Thickness(Margin_);
+        _root.Children.Add(_shadow);
+        _root.Children.Add(_card);
+        _root.Opacity = 0;
+        Content = _root;
+
+        PreviewKeyDown += OnKey;
+        Deactivated += (_, _) =>
+        {
+            if (_child != null || DateTime.Now < _holdUntil) return;
+            CloseMenu();
+        };
+        SourceInitialized += (_, _) =>
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            MakeToolWindow(_hwnd, noActivate: false);
+            int pref = 1;
+            DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        };
+    }
+
+    // ───────────────────────── building ─────────────────────────
+
+    /// <summary>The top of the menu: the app's icon (or a coloured tile with a drawing), its name and a short status.</summary>
+    public void Header(ImageSource? icon, Color? tile, string? glyph, string title, string note, Color? glyphColor = null)
+    {
+        UIElement pic;
+        if (icon != null)
+        {
+            pic = new Border { Width = 30, Height = 30, Background = IconCache.Brush(icon) };
+        }
+        else
+        {
+            var b = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(8), Background = Theme.Brush(tile ?? _t.Accent) };
+            if (glyph != null) b.Child = Icons.Line(glyph, 18, Theme.Brush(glyphColor ?? Colors.White), 1.9);
+            pic = b;
+        }
+        var name = Ui.Text(title, _fg, 13, FontWeights.SemiBold);
+        var sub = Ui.Text(note, _sub, 11);
+        var col = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        col.Children.Add(name);
+        if (note.Length > 0) { sub.Margin = new Thickness(0, 1, 0, 0); col.Children.Add(sub); }
+        var row = new DockPanel { Margin = new Thickness(8, 6, 8, 8), LastChildFill = true };
+        DockPanel.SetDock(pic, System.Windows.Controls.Dock.Left);
+        row.Children.Add(pic);
+        row.Children.Add(col);
+        _list.Children.Add(row);
+    }
+
+    public void Separator()
+    {
+        if (_list.Children.Count == 0) return;
+        _list.Children.Add(new Border { Height = 1, Margin = new Thickness(8, 4, 8, 4), Background = Theme.Brush(_t.Line) });
+    }
+
+    /// <summary>A small grey heading over a group of choices.</summary>
+    public void Caption(string text)
+    {
+        var tb = Ui.Text(text, _sub, 11, FontWeights.SemiBold);
+        tb.Margin = new Thickness(36, 6, 10, 3);
+        _list.Children.Add(tb);
+    }
+
+    /// <summary>A normal row. The menu closes, then <paramref name="act"/> runs.</summary>
+    public void Item(string text, string? icon, Action act, string? key = null, string? note = null, bool danger = false, bool enabled = true)
+    {
+        var row = NewRow(enabled, danger);
+        var fg = danger ? _red : _fg;
+        UIElement? lead = icon != null ? Track(row, Icons.Line(icon, 16, fg, 1.7), fg) : null;
+        UIElement? trail = key != null ? Track(row, Ui.Text(key, _sub, 12), _sub, _whiteSub) : null;
+        Build(row, lead, text, fg, note, trail);
+        row.Invoke = () => Pick(act);
+    }
+
+    /// <summary>One of several choices; the current one gets a tick.</summary>
+    public void Radio(string text, bool on, Action act)
+    {
+        var row = NewRow(true, false);
+        UIElement? lead = on ? Track(row, Icons.Line(MenuIcons.Check, 14, _fg, 2.4), _fg) : null;
+        Build(row, lead, text, _fg, null, null);
+        row.Invoke = () => Pick(act);
+        if (on) AutomationSetChecked(row.Box, true);
+    }
+
+    /// <summary>An on/off setting with a switch. It flips in place and the menu stays open.</summary>
+    public void Toggle(string text, string? icon, bool on, Action<bool> set)
+    {
+        var row = NewRow(true, false);
+        UIElement? lead = icon != null ? Track(row, Icons.Line(icon, 16, _fg, 1.7), _fg) : null;
+        var knob = new Ellipse { Width = 12, Height = 12, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) };
+        var tx = new TranslateTransform(on ? 12 : 0, 0);
+        knob.RenderTransform = tx;
+        var offBg = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.25));
+        var onBg = Theme.Brush(_t.Accent);
+        var sw = new Border
+        {
+            Width = 28, Height = 16, CornerRadius = new CornerRadius(8), Background = on ? onBg : offBg,
+            BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Child = knob,
+        };
+        row.Switch = sw;
+        Build(row, lead, text, _fg, null, sw);
+        bool state = on;
+        AutomationSetChecked(row.Box, on);
+        row.Invoke = () =>
+        {
+            state = !state;
+            sw.Background = state ? onBg : offBg;
+            tx.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(state ? 12 : 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase() });
+            AutomationSetChecked(row.Box, state);
+            try { set(state); } catch (Exception ex) { Log.Write("menu toggle: " + ex.Message); }
+        };
+    }
+
+    private static void AutomationSetChecked(UIElement e, bool on)
+    {
+        System.Windows.Automation.AutomationProperties.SetItemStatus(e, on ? "on" : "off");
+    }
+
+    private Row NewRow(bool enabled, bool danger)
+    {
+        var row = new Row { Enabled = enabled, Danger = danger };
+        row.Box = new Border { MinHeight = 28, CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 4, 10, 4), Background = Brushes.Transparent };
+        if (!enabled) row.Box.Opacity = 0.45;
+        int index = _rows.Count;
+        _rows.Add(row);
+        row.Box.MouseEnter += (_, _) => SetHighlight(enabled ? index : -1);
+        row.Box.MouseLeave += (_, _) => { if (_hi == index) SetHighlight(-1); };
+        row.Box.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        row.Box.MouseLeftButtonUp += (_, e) => { e.Handled = true; if (enabled) row.Invoke?.Invoke(); };
+        _list.Children.Add(row.Box);
+        return row;
+    }
+
+    private UIElement Track(Row row, UIElement e, Brush normal, Brush? hover = null)
+    {
+        if (e is TextBlock tb) row.Texts.Add((tb, normal, hover ?? _white));
+        else if (e is Shape s) row.Shapes.Add((s, normal, hover ?? _white));
+        return e;
+    }
+
+    private void Build(Row row, UIElement? lead, string text, Brush fg, string? note, UIElement? trailing)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (lead != null)
+        {
+            var holder = new Grid { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+            if (lead is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Center; fe.VerticalAlignment = VerticalAlignment.Center; }
+            holder.Children.Add(lead);
+            grid.Children.Add(holder);
+        }
+        var col = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0) };
+        var label = Ui.Text(text, fg, 13);
+        row.Texts.Add((label, fg, _white));
+        col.Children.Add(label);
+        if (!string.IsNullOrEmpty(note))
+        {
+            var n = Ui.Text(note!, _sub, 11);
+            n.Margin = new Thickness(0, 1, 0, 0);
+            row.Texts.Add((n, _sub, _whiteSub));
+            col.Children.Add(n);
+        }
+        Grid.SetColumn(col, 1);
+        grid.Children.Add(col);
+        if (trailing != null)
+        {
+            if (trailing is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(trailing, 2);
+            grid.Children.Add(trailing);
+        }
+        row.Box.Child = grid;
+        Ui.AutomationName(row.Box, text);
+    }
+
+    private void SetHighlight(int index)
+    {
+        if (_hi == index) return;
+        if (_hi >= 0 && _hi < _rows.Count) Paint(_rows[_hi], false);
+        _hi = index;
+        if (_hi >= 0 && _hi < _rows.Count) Paint(_rows[_hi], true);
+    }
+
+    private void Paint(Row r, bool on)
+    {
+        r.Box.Background = on ? Theme.Brush(r.Danger ? Color.FromRgb(0xDC, 0x26, 0x26) : _t.Accent) : Brushes.Transparent;
+        foreach (var (tb, normal, hover) in r.Texts) tb.Foreground = on ? hover : normal;
+        foreach (var (s, normal, hover) in r.Shapes) s.Stroke = on ? hover : normal;
+        if (r.Switch != null) r.Switch.BorderBrush = on ? Theme.Brush(Color.FromArgb(140, 255, 255, 255)) : Brushes.Transparent;
+    }
+
+    private void Pick(Action act)
+    {
+        var parent = _parent;
+        CloseMenu();
+        parent?.CloseMenu(); // choosing something is the end of it: the card behind goes too
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try { act(); } catch (Exception ex) { Log.Write("menu: " + ex.Message); }
+        }));
+    }
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Escape: CloseMenu(); e.Handled = true; break;
+            case Key.Down: Move(1); e.Handled = true; break;
+            case Key.Up: Move(-1); e.Handled = true; break;
+            case Key.Enter:
+            case Key.Space:
+                if (_hi >= 0) _rows[_hi].Invoke?.Invoke();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void Move(int dir)
+    {
+        if (_rows.Count == 0) return;
+        int i = _hi;
+        for (int n = 0; n < _rows.Count; n++)
+        {
+            i = (i + dir + _rows.Count) % _rows.Count;
+            if (_hi < 0 && dir < 0 && n == 0) i = _rows.Count - 1;
+            if (_rows[i].Enabled) { SetHighlight(i); return; }
+        }
+    }
+
+    // ───────────────────────── showing ─────────────────────────
+
+    /// <summary>
+    /// Open the menu. <paramref name="anchorX"/> and <paramref name="edgeY"/> are screen pixels:
+    /// above = the menu's bottom sits at edgeY, centred on anchorX (dock);
+    /// below = its top sits at edgeY, starting a little left of anchorX (top bar).
+    /// </summary>
+    public void Open(int anchorX, int edgeY, bool above, double scale, bool alignRight = false)
+    {
+        if (Current != null && Current != this && Current.HostsMenus && !Current._closing)
+        {
+            Current._child?.CloseMenu();
+            _parent = Current;
+            _parent._child = this;
+        }
+        else Current?.CloseMenu();
+        Current = this;
+        _anchorX = anchorX; _edgeY = edgeY; _above = above; _scale = scale; _alignRight = alignRight;
+
+        Layout();
+        var slide = new TranslateTransform(0, above ? 6 : -6);
+        _root.RenderTransform = slide;
+        Show();
+        Layout(); // again now the window exists: sets its exact pixel size and the blur
+        // Take the keyboard while open (Esc, arrows), like any menu.
+        Activate();
+        SetForegroundWindow(_hwnd);
+        Focus();
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+        slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+
+        _hook = MouseHook.Listen(pt =>
+        {
+            if (_closing) return;
+            bool inside = Contains(_cardPx, pt) || (_child != null && Contains(_child._cardPx, pt));
+            if (!inside) CloseMenu();
+        });
+    }
+
+    private int _anchorX, _edgeY;
+    private bool _above, _alignRight;
+    private double _scale = 1;
+
+    /// <summary>Put things in the menu that aren't rows (the Background apps card uses this).</summary>
+    public void AddContent(UIElement e) => _list.Children.Add(e);
+
+    /// <summary>The content changed size while open: resize the card, keeping it where it hangs from.</summary>
+    public void Relayout()
+    {
+        if (_closing || _hwnd == IntPtr.Zero) return;
+        Layout();
+    }
+
+    /// <summary>The card's place on screen, in pixels.</summary>
+    public RECT CardPx => _cardPx;
+
+    private void Layout()
+    {
+        double scale = _scale;
+        // The card's own margin (room for the shadow) is part of what Measure reports: take it off.
+        _card.Measure(new Size(_width + 2 * Margin_, double.PositiveInfinity));
+        double cw = _width, ch = Math.Ceiling(_card.DesiredSize.Height - 2 * Margin_);
+        double W = cw + 2 * Margin_, H = ch + 2 * Margin_;
+        int wpx = (int)Math.Ceiling(W * scale), hpx = (int)Math.Ceiling(H * scale), m = (int)Math.Round(Margin_ * scale);
+        int cwpx = (int)Math.Round(cw * scale), chpx = (int)Math.Round(ch * scale);
+
+        var mi = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
+        GetMonitorInfo(MonitorFromPoint(new POINT { X = _anchorX, Y = _edgeY }, MONITOR_DEFAULTTONEAREST), ref mi);
+        var mon = mi.rcMonitor;
+        int gap = (int)Math.Round(8 * scale);
+        int cardX = _above ? _anchorX - cwpx / 2 : _alignRight ? _anchorX - cwpx : _anchorX - (int)Math.Round(24 * scale);
+        cardX = Math.Clamp(cardX, mon.Left + gap, Math.Max(mon.Left + gap, mon.Right - cwpx - gap));
+        int cardY = _above ? _edgeY - chpx : _edgeY;
+        cardY = Math.Clamp(cardY, mon.Top + gap, Math.Max(mon.Top + gap, mon.Bottom - chpx - gap));
+        int x = cardX - m, y = cardY - m;
+        _cardPx = new RECT(cardX, cardY, cardX + cwpx, cardY + chpx);
+
+        // Only the soft shadow may show, never the black shape itself (it would darken the glass):
+        // cut the card's outline out of the shadow. Shadow coordinates start 6 px inside the card's corner.
+        var hole = new RectangleGeometry(new Rect(-6, -6, cw, ch), Radius, Radius);
+        var all = new RectangleGeometry(new Rect(-Margin_ * 2, -Margin_ * 2, W + Margin_ * 2, H + Margin_ * 2));
+        _shadow.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, all, hole);
+
+        Left = x / scale; Top = y / scale; Width = W; Height = H;
+        if (_hwnd == IntPtr.Zero || !IsVisible) return;
+        SetWindowPos(_hwnd, HWND_TOPMOST, x, y, wpx, hpx, SWP_NOACTIVATE);
+        if (_blur)
+        {
+            _backdrop ??= new Backdrop();
+            int r = (int)Math.Round(Radius * scale);
+            _backdrop.Update(new RECT(x, y, x + wpx, y + hpx), _hwnd, new[] { new BlurShape(m, m, cwpx, chpx, r, r) });
+        }
+    }
+
+    private static bool Contains(RECT r, POINT pt) => pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom;
+
+    public void CloseMenu()
+    {
+        if (_closing) return;
+        _closing = true;
+        _child?.CloseMenu();
+        var parent = _parent;
+        if (parent != null)
+        {
+            if (parent._child == this) parent._child = null;
+            if (Current == this) Current = parent._closing ? null : parent;
+            // Back to the card behind, unless the focus went to another app (then the card goes too).
+            parent.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (parent._closing) return;
+                GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
+                if (pid != (uint)Environment.ProcessId && DateTime.Now >= parent._holdUntil) parent.CloseMenu();
+                else if (GetForegroundWindow() != parent._hwnd) { parent.Activate(); SetForegroundWindow(parent._hwnd); }
+            }));
+        }
+        else if (Current == this) Current = null;
+        _hook?.Dispose();
+        _hook = null;
+        _backdrop?.Close();
+        _backdrop = null;
+        try { Close(); } catch (InvalidOperationException) { Dispatcher.BeginInvoke(new Action(Close)); }
+    }
+}

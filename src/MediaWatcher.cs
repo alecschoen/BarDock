@@ -1,0 +1,150 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Windows.Media.Control;
+
+namespace BarDock;
+
+/// <summary>
+/// What is playing right now, from the same Windows media controls the volume flyout uses
+/// (Spotify, browsers, the Media Player app…), plus play/pause/next/previous.
+/// </summary>
+internal sealed class MediaWatcher
+{
+    private readonly Dispatcher _ui;
+    private GlobalSystemMediaTransportControlsSessionManager? _mgr;
+    private GlobalSystemMediaTransportControlsSession? _session;
+
+    public bool HasMedia { get; private set; }
+    public bool IsPlaying { get; private set; }
+    public string Title { get; private set; } = "";
+    public string Artist { get; private set; } = "";
+    public string Source { get; private set; } = "";
+    public ImageSource? Cover { get; private set; }
+    public TimeSpan Position { get; private set; }
+    public TimeSpan Duration { get; private set; }
+    private DateTimeOffset _positionAt;
+
+    public event Action? Changed;
+
+    public MediaWatcher(Dispatcher ui) { _ui = ui; }
+
+    public async Task StartAsync()
+    {
+        try
+        {
+            _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            _mgr.CurrentSessionChanged += (_, _) => _ui.BeginInvoke(new Action(Attach));
+            _ = _ui.BeginInvoke(new Action(Attach));
+        }
+        catch (Exception ex) { Log.Write("media: " + ex.Message); }
+    }
+
+    /// <summary>The playback position now, moving on smoothly between updates from the app.</summary>
+    public TimeSpan LivePosition
+    {
+        get
+        {
+            if (!IsPlaying || _positionAt == default) return Position;
+            var p = Position + (DateTimeOffset.Now - _positionAt);
+            return Duration > TimeSpan.Zero && p > Duration ? Duration : p;
+        }
+    }
+
+    private void Attach()
+    {
+        if (_session != null)
+        {
+            _session.MediaPropertiesChanged -= OnProps;
+            _session.PlaybackInfoChanged -= OnPlayback;
+            _session.TimelinePropertiesChanged -= OnTimeline;
+        }
+        _session = _mgr?.GetCurrentSession();
+        if (_session == null)
+        {
+            HasMedia = false; IsPlaying = false; Title = Artist = ""; Cover = null;
+            Changed?.Invoke();
+            return;
+        }
+        _session.MediaPropertiesChanged += OnProps;
+        _session.PlaybackInfoChanged += OnPlayback;
+        _session.TimelinePropertiesChanged += OnTimeline;
+        Source = _session.SourceAppUserModelId ?? "";
+        ReadPlayback();
+        ReadTimeline();
+        _ = ReadPropsAsync();
+    }
+
+    private void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) =>
+        _ui.BeginInvoke(new Action(() => _ = ReadPropsAsync()));
+
+    private void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) =>
+        _ui.BeginInvoke(new Action(() => { ReadPlayback(); Changed?.Invoke(); }));
+
+    private void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs e) =>
+        _ui.BeginInvoke(new Action(() => { ReadTimeline(); Changed?.Invoke(); }));
+
+    private void ReadPlayback()
+    {
+        try
+        {
+            var info = _session?.GetPlaybackInfo();
+            IsPlaying = info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        }
+        catch { IsPlaying = false; }
+    }
+
+    private void ReadTimeline()
+    {
+        try
+        {
+            var t = _session?.GetTimelineProperties();
+            if (t == null) return;
+            Position = t.Position;
+            Duration = t.EndTime - t.StartTime;
+            _positionAt = t.LastUpdatedTime;
+        }
+        catch { }
+    }
+
+    private async Task ReadPropsAsync()
+    {
+        var session = _session;
+        if (session == null) return;
+        try
+        {
+            var p = await session.TryGetMediaPropertiesAsync();
+            if (session != _session) return;
+            Title = p?.Title ?? "";
+            Artist = p?.Artist ?? "";
+            if (string.IsNullOrEmpty(Artist)) Artist = p?.AlbumTitle ?? "";
+            HasMedia = Title.Length > 0;
+            Cover = null;
+            if (p?.Thumbnail != null)
+            {
+                using var ras = await p.Thumbnail.OpenReadAsync();
+                using var stream = ras.AsStreamForRead();
+                var ms = new MemoryStream();
+                await stream.CopyToAsync(ms);
+                ms.Position = 0;
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 160;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                Cover = bmp;
+            }
+        }
+        catch (Exception ex) { Log.Write("media props: " + ex.Message); }
+        Changed?.Invoke();
+    }
+
+    public async void PlayPause() { try { if (_session != null) await _session.TryTogglePlayPauseAsync(); } catch { } }
+    public async void Next() { try { if (_session != null) await _session.TrySkipNextAsync(); } catch { } }
+    public async void Previous() { try { if (_session != null) await _session.TrySkipPreviousAsync(); } catch { } }
+}

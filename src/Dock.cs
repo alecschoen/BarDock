@@ -1,0 +1,1107 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using static BarDock.Native;
+
+namespace BarDock;
+
+/// <summary>
+/// The dock from mockup D4: pinned apps, then other open apps, then Downloads and the Recycle Bin.
+/// Icons magnify under the mouse, open apps get a dot, launching bounces the icon.
+/// It slides away when the active window covers it (or is maximized); push the mouse to the bottom edge to bring it back.
+/// Downloads fans its newest files out above the dock.
+/// </summary>
+internal sealed class Dock : Window
+{
+    private enum Kind { App, Separator, Downloads, Trash }
+
+    private sealed class Item
+    {
+        public Kind Kind;
+        public string Key = "";
+        public string Name = "";
+        public PinnedApp? Pin;
+        public string? ExePath;
+        public List<AppWindow> Windows = new();
+        public readonly Border Tile = new();
+        public readonly Ellipse Dot = new() { Width = 4, Height = 4 };
+        public readonly Smooth Scale = new(1, 18);
+        public DateTime BounceStart = DateTime.MinValue;
+        public double X, Size, Center;
+        /// <summary>Where the icon is drawn while things slide around during a drag (X is its slot).</summary>
+        public readonly Smooth DrawX = new(0, 20);
+        public bool Placed;
+    }
+
+    private sealed class FanItem
+    {
+        public FileSystemInfo File = null!;
+        public readonly Canvas Root = new();
+        public readonly Border Icon = new();
+        public readonly Border Label = new();
+        public double LabelW;
+    }
+
+    private const double Pad = 7, Gap = 6, BottomMargin = 6, MaxScale = 1.55;
+    private const double SidePad = 13;  // room at the panel's ends, so the first and last icons don't hug its rounded edges
+
+    private readonly Hub _hub;
+    private readonly Theme _t;
+    private readonly Settings _s;
+    private readonly double S;
+    private readonly Brush _fg, _sub, _dotBrush, _accent;
+
+    private IntPtr _hwnd;
+    private Backdrop? _backdrop;
+    private double _scale = 1, _winW = 900;
+    private readonly Canvas _root = new() { Background = Brushes.Transparent };
+    private readonly Border _panel = new();
+    private readonly Border _label = new();
+    private readonly TextBlock _labelText;
+    private readonly List<Item> _items = new();
+    private readonly List<string> _runningOrder = new();
+    private string _itemsKey = "";
+    private double _mouseX = double.NaN, _mouseY = double.NaN;
+    private double _panelTop;          // where the panel's top is, in the window (for the fan and drops)
+    private Item? _dropItem;           // the icon files are being dragged over
+    private FanItem? _fanPress;        // a fan file the mouse went down on (it may turn into a drag)
+    private Point _fanPressPt;
+    private Item? _hoverItem;
+
+    // Dragging an icon to a new place
+    private Item? _press, _drag;
+    private Point _pressPt;
+    private double _dragX;
+    private DateTime _slideUntil = DateTime.MinValue;
+
+    private readonly Smooth _slide = new(0, 11);   // 0 shown, 1 hidden
+    private bool _revealed;
+    private DateTime _outsideSince = DateTime.MaxValue;
+    private readonly DispatcherTimer _cursor = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private readonly FrameLoop _loop;
+    private bool _menuOpen;
+
+    private readonly List<FanItem> _fan = new();
+    private double _fanU;               // how far the fan is through opening, 0 to 1, on a steady clock
+    private const double FanOpenSec = 0.45, FanCloseSec = 0.45;
+    private FolderIcon? _folder;        // the Downloads stack, drawn so it can open with the fan
+    private bool _fanOpen;
+    private IntPtr _fanOpenedOver;
+    private RECT _panelPx;
+    private IDisposable? _fanHook;
+
+    // The window is only as tall as the magnified icons need; it grows while the Downloads fan is open.
+    private double _winH = 200, _maxH = 800;
+
+    // Live window previews above a hovered app
+    private WindowPreview? _preview;
+    private Item? _previewItem;
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
+    private DateTime _previewLeave = DateTime.MaxValue;
+
+    public Dock(Hub hub)
+    {
+        _hub = hub; _t = hub.Theme; _s = hub.Settings;
+        IconCache.Light = _t.Fg.R < 128;
+        S = Math.Clamp(_s.DockIconSize, 32, 96);
+        _fg = Theme.Brush(_t.Fg); _sub = Theme.Brush(_t.Sub);
+        _dotBrush = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.75)); _accent = Theme.Brush(_t.Accent);
+
+        Title = "BarDock dock";
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        ResizeMode = ResizeMode.NoResize;
+        FontFamily = Ui.Font;
+        UseLayoutRounding = true;
+        _winH = BaseHeight();
+        Width = 900; Height = _winH; Left = 0; Top = 0;
+        Content = _root;
+        RenderOptions.SetBitmapScalingMode(_root, BitmapScalingMode.HighQuality);
+
+        _panel.Background = Theme.Brush(_t.DockBg);
+        _panel.BorderBrush = Theme.Brush(_t.Line);
+        _panel.BorderThickness = new Thickness(1);
+        _panel.CornerRadius = new CornerRadius(Math.Round(S * 0.42));
+        _root.Children.Add(_panel);
+
+        _labelText = Ui.Text("", _fg, 12.5, FontWeights.SemiBold);
+        _label.Child = _labelText;
+        _label.Background = Theme.Brush(_t.Tooltip);
+        _label.BorderBrush = Theme.Brush(_t.Line);
+        _label.BorderThickness = new Thickness(1);
+        _label.CornerRadius = new CornerRadius(7);
+        _label.Padding = new Thickness(10, 4, 10, 5);
+        _label.IsHitTestVisible = false;
+        _label.Opacity = 0;
+        Panel.SetZIndex(_label, 100);
+        _root.Children.Add(_label);
+
+        _loop = new FrameLoop(Frame);
+        _root.MouseMove += (_, e) => { var p = e.GetPosition(_root); _mouseX = p.X; _mouseY = p.Y; _loop.Kick(); };
+        _root.MouseLeave += (_, _) => { _mouseX = _mouseY = double.NaN; _loop.Kick(); };
+
+        // Files dropped on the dock: on the Recycle Bin they're recycled, on an app they open in it.
+        _root.AllowDrop = true;
+        _root.DragOver += OnDragOver;
+        _root.DragEnter += OnDragOver;
+        _root.DragLeave += (_, _) => { _dropItem = null; _mouseX = _mouseY = double.NaN; _loop.Kick(); };
+        _root.Drop += OnDrop;
+
+        _cursor.Tick += (_, _) => CheckCursor();
+        _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); MaybeShowPreview(); };
+        _hub.Changed += OnHubChanged;
+        SourceInitialized += OnSourceInitialized;
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Reposition));
+        Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _slide.Snap(); _loop.Kick(); };
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        _hwnd = new WindowInteropHelper(this).Handle;
+        MakeToolWindow(_hwnd, noActivate: true);
+        int pref = 1;
+        DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        HwndSource.FromHwnd(_hwnd)?.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
+        {
+            if (msg == WM_MOUSEACTIVATE) { handled = true; return new IntPtr(MA_NOACTIVATE); }
+            return IntPtr.Zero;
+        });
+        if (_s.Blur) { _backdrop = new Backdrop(); _backdrop.Show(); }
+        Reposition();
+    }
+
+    /// <summary>Bottom centre of the primary monitor, wide enough for the magnified icons and the fan labels.</summary>
+    public void Reposition()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        var mon = PrimaryMonitor().rcMonitor;
+        SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left + mon.Width / 2 - 50, mon.Bottom - 100, 100, 100, SWP_NOACTIVATE);
+        _scale = GetDpiForWindow(_hwnd) / 96.0;
+        if (_scale <= 0) _scale = 1;
+        double baseW = BaseWidth();
+        double monW = mon.Width / _scale;
+        _winW = Math.Min(monW, Math.Max(700, baseW * MaxScale + 2 * S + 560));
+        _maxH = mon.Height / _scale - 44; // never reach up into the top bar
+        // Always tall enough for the Downloads fan. Resizing the window when the fan opens made the dock flash;
+        // the empty part is fully see-through, so clicks there go to the windows underneath.
+        _winH = Math.Min(_maxH, Math.Max(BaseHeight(), S + 2 * Pad + BottomMargin + 14 + 11 * (S + 10) + 36));
+        int wpx = (int)Math.Ceiling(_winW * _scale), hpx = (int)Math.Ceiling(_winH * _scale);
+        SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left + (mon.Width - wpx) / 2, mon.Bottom - hpx, wpx, hpx, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        _root.Width = _winW; _root.Height = _winH;
+        _loop.Kick();
+    }
+
+    /// <summary>Room for the icons at full magnification, a launch bounce and the name label.</summary>
+    private double BaseHeight() => Math.Ceiling(S * MaxScale + S * 0.45 + 2 * Pad + BottomMargin + 48);
+
+    /// <summary>The pinned apps (or whether open apps show) changed in the settings window.</summary>
+    public void PinsChanged()
+    {
+        _itemsKey = "";
+        OnHubChanged();
+    }
+
+    /// <summary>A setting changed from the bar's menu.</summary>
+    public void SettingsChanged()
+    {
+        _revealed = false;
+        UpdateHidden();
+        _loop.Kick();
+    }
+
+    private double BaseWidth()
+    {
+        double w = 2 * SidePad;
+        foreach (var it in _items) w += (it.Kind == Kind.Separator ? 1 + 2 * Gap : S) + Gap;
+        return Math.Max(w - Gap, S + 2 * SidePad);
+    }
+
+    // ───────────────────────── items ─────────────────────────
+
+    /// <summary>Keys that stay the same when pins are reordered, so the icons can slide instead of being rebuilt.</summary>
+    private static List<string> PinKeys(List<PinnedApp> pins)
+    {
+        var seen = new Dictionary<string, int>();
+        var keys = new List<string>();
+        foreach (var p in pins)
+        {
+            string k = "pin:" + p.Path + "|" + p.Args;
+            seen[k] = seen.TryGetValue(k, out int n) ? n + 1 : 0;
+            keys.Add(k + "#" + seen[k]);
+        }
+        return keys;
+    }
+
+    private void OnHubChanged()
+    {
+        // Don't reshuffle the icons under a drag; catch up when it ends.
+        if (_drag != null) return;
+        var windows = _hub.Windows;
+        var pins = _s.Pinned;
+        var list = new List<(Kind kind, string key, string name, PinnedApp? pin, string? exe, List<AppWindow> wins)>();
+        var claimed = new HashSet<AppWindow>();
+        var pinKeys = PinKeys(pins);
+        for (int pi = 0; pi < pins.Count; pi++)
+        {
+            var p = pins[pi];
+            var wins = windows.Where(w => Launcher.Matches(p, w)).ToList();
+            foreach (var w in wins) claimed.Add(w);
+            list.Add((Kind.App, pinKeys[pi], p.Name, p, Launcher.Target(p.Path), wins));
+        }
+        if (_s.DockShowRunning)
+        {
+            var groups = windows.Where(w => !claimed.Contains(w)).GroupBy(w => w.AppKey).ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var k in groups.Keys) if (!_runningOrder.Contains(k)) _runningOrder.Add(k);
+            _runningOrder.RemoveAll(k => !groups.ContainsKey(k));
+            bool sep = false;
+            foreach (var k in _runningOrder)
+            {
+                var wins = groups[k];
+                if (!sep) { list.Add((Kind.Separator, "sep1", "", null, null, new())); sep = true; }
+                list.Add((Kind.App, "run:" + k, WindowTracker.DisplayName(wins[0]), null, wins[0].ExePath, wins));
+            }
+        }
+        list.Add((Kind.Separator, "sep2", "", null, null, new()));
+        list.Add((Kind.Downloads, "downloads", "Downloads", null, null, new()));
+        list.Add((Kind.Trash, "trash", "Recycle Bin", null, null, new()));
+
+        string key = string.Join("\n", list.Select(i => i.key));
+        if (key != _itemsKey)
+        {
+            var old = new Dictionary<string, Item>();
+            foreach (var it in _items) old[it.Key] = it;
+            foreach (var it in _items) { _root.Children.Remove(it.Tile); _root.Children.Remove(it.Dot); }
+            _items.Clear();
+            foreach (var d in list)
+            {
+                var it = old.TryGetValue(d.key, out var o) ? o : NewItem(d.kind, d.key, d.name, d.pin, d.exe);
+                _items.Add(it);
+                _root.Children.Add(it.Tile);
+                _root.Children.Add(it.Dot);
+            }
+            _itemsKey = key;
+            Reposition();
+        }
+        // Update windows and running dots
+        var fgKey = _hub.Foreground?.AppKey;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var it = _items[i];
+            it.Windows = list[i].wins;
+            bool running = it.Windows.Count > 0;
+            bool front = running && fgKey != null && it.Windows.Any(w => w.AppKey == fgKey);
+            it.Dot.Fill = front ? _accent : _dotBrush;
+            it.Dot.Visibility = running ? Visibility.Visible : Visibility.Hidden;
+        }
+        UpdateHidden();
+        if (_fanOpen && _hub.Foreground != null && _hub.Foreground.Hwnd != _fanOpenedOver) SetFan(false);
+        if (_preview != null && _previewItem != null)
+        {
+            if (!_items.Contains(_previewItem) || _previewItem.Windows.Count == 0) HidePreview();
+            else ShowPreview(_previewItem, onlyIfChanged: true);
+        }
+    }
+
+    private Item NewItem(Kind kind, string key, string name, PinnedApp? pin, string? exe)
+    {
+        var it = new Item { Kind = kind, Key = key, Name = name, Pin = pin, ExePath = exe };
+        if (kind == Kind.Separator)
+        {
+            it.Tile.Width = 1; it.Tile.Background = Theme.Brush(_t.Line);
+            it.Tile.IsHitTestVisible = false;
+            it.Dot.Visibility = Visibility.Hidden;
+            return it;
+        }
+        if (kind == Kind.Downloads)
+        {
+            // Drawn rather than Windows' icon, so its front can tip open as the fan's files rise out of it.
+            it.Tile.Background = Brushes.Transparent;
+            it.Tile.Child = _folder = new FolderIcon();
+            Panel.SetZIndex(it.Tile, 3);
+        }
+        else if ((kind == Kind.Trash ? IconCache.Get(Launcher.RecycleBin, 128)
+                  : IconCache.Get(pin?.Path ?? exe ?? "", 128) ?? (exe != null ? IconCache.Get(exe, 128) : null)) is ImageSource img)
+        {
+            it.Tile.Background = IconCache.Brush(img);
+        }
+        else
+        {
+            // No icon: a rounded tile with the first letter.
+            it.Tile.Background = Theme.Brush(_t.Accent);
+            it.Tile.CornerRadius = new CornerRadius(S * 0.23);
+            it.Tile.Child = new Viewbox { Margin = new Thickness(S * 0.22), Child = Ui.Text(name.Length > 0 ? name[..1].ToUpperInvariant() : "?", Brushes.White, 20, FontWeights.Bold) };
+        }
+        Ui.AutomationName(it.Tile, name);
+        it.Tile.Cursor = Cursors.Arrow;
+        it.Tile.MouseEnter += (_, _) => { _hoverItem = it; _loop.Kick(); OnHoverChanged(); };
+        it.Tile.MouseLeave += (_, _) => { if (_hoverItem == it) _hoverItem = null; _loop.Kick(); };
+        it.Tile.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (it.Kind != Kind.App) return;
+            _press = it;
+            _pressPt = e.GetPosition(_root);
+            it.Tile.CaptureMouse();
+        };
+        it.Tile.MouseMove += (_, e) =>
+        {
+            if (_press != it || e.LeftButton != MouseButtonState.Pressed) return;
+            var p = e.GetPosition(_root);
+            if (_drag == null && (Math.Abs(p.X - _pressPt.X) > 6 || Math.Abs(p.Y - _pressPt.Y) > 6)) StartDrag(it);
+            if (_drag == it) { _dragX = p.X; DragTo(); _loop.Kick(); }
+        };
+        it.Tile.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            bool dragged = _drag == it;
+            bool pressed = _press == it || it.Kind != Kind.App;
+            _press = null;
+            if (it.Tile.IsMouseCaptured) it.Tile.ReleaseMouseCapture();
+            if (dragged) EndDrag();
+            else if (pressed) Click(it);
+        };
+        it.Tile.LostMouseCapture += (_, _) => { if (_drag == it) EndDrag(); if (_press == it) _press = null; };
+        it.Tile.MouseRightButtonDown += (_, e) => e.Handled = true;
+        it.Tile.MouseRightButtonUp += (_, e) => { e.Handled = true; ShowMenu(it); };
+        it.Dot.IsHitTestVisible = false;
+        return it;
+    }
+
+    // ───────────────────────── drag to reorder ─────────────────────────
+
+    private void StartDrag(Item it)
+    {
+        HidePreview();
+        SetFan(false);
+        _drag = it;
+        _dragX = it.X + it.Size / 2;
+        Panel.SetZIndex(it.Tile, 50);
+        _slideUntil = DateTime.MaxValue;
+        _loop.Kick();
+    }
+
+    /// <summary>
+    /// Move the dragged icon to the slot under the mouse. Pinned apps stay among the pinned ones;
+    /// an open app can go among the open apps or into the pinned ones (dropping it there pins it).
+    /// </summary>
+    private void DragTo()
+    {
+        var d = _drag!;
+        int firstSep = _items.FindIndex(i => i.Kind == Kind.Separator);
+        bool hasRunZone = _items.Any(i => i.Key == "sep1");
+        bool canRun = d.Pin == null && hasRunZone;
+        var pinC = new List<Item>();
+        var runC = new List<Item>();
+        bool afterSep1 = false;
+        foreach (var i in _items)
+        {
+            if (i.Key == "sep1") { afterSep1 = true; continue; }
+            if (i.Key == "sep2") break;
+            if (i == d || i.Kind != Kind.App) continue;
+            (afterSep1 ? runC : pinC).Add(i);
+        }
+        var cands = canRun ? pinC.Concat(runC).ToList() : pinC;
+        int count = cands.Count(i => i.X + i.Size / 2 < _dragX);
+
+        _items.Remove(d);
+        int at;
+        if (count < pinC.Count) at = _items.IndexOf(pinC[count]);
+        else if (count == pinC.Count && (!canRun || _dragX < (_items.FirstOrDefault(i => i.Key == "sep1")?.X ?? double.MaxValue)))
+            at = _items.FindIndex(i => i.Kind == Kind.Separator);
+        else
+        {
+            int k = count - pinC.Count;
+            at = k < runC.Count ? _items.IndexOf(runC[k]) : _items.FindIndex(i => i.Key == "sep2");
+        }
+        if (at < 0) at = Math.Max(0, firstSep);
+        _items.Insert(at, d);
+    }
+
+    private void EndDrag()
+    {
+        var d = _drag;
+        if (d == null) return;
+        _drag = null;
+        Panel.SetZIndex(d.Tile, 0);
+        d.DrawX.Value = _dragX - d.Size / 2;   // fly from the mouse into its slot
+        _slideUntil = DateTime.Now.AddMilliseconds(450);
+
+        // Save the new order: pins (an open app dropped among them becomes a pin), then the open apps.
+        int sep = _items.FindIndex(i => i.Kind == Kind.Separator);
+        var pins = new List<PinnedApp>();
+        foreach (var i in _items.Take(sep).Where(i => i.Kind == Kind.App))
+        {
+            if (i.Pin == null)
+            {
+                if (string.IsNullOrEmpty(i.ExePath)) continue;
+                i.Pin = new PinnedApp { Name = i.Name, Path = i.ExePath };
+            }
+            pins.Add(i.Pin);
+        }
+        var keys = PinKeys(pins);
+        int n = 0;
+        foreach (var i in _items.Take(sep).Where(i => i.Kind == Kind.App && i.Pin != null)) i.Key = keys[n++];
+        _s.Pinned = pins;
+        _s.Save();
+        var run = _items.Where(i => i.Key.StartsWith("run:")).Select(i => i.Key[4..]).ToList();
+        foreach (var k in _runningOrder) if (!run.Contains(k)) run.Add(k);
+        _runningOrder.Clear();
+        _runningOrder.AddRange(run);
+
+        _itemsKey = "";
+        OnHubChanged();
+        _loop.Kick();
+    }
+
+    private void Click(Item it)
+    {
+        HidePreview();
+        switch (it.Kind)
+        {
+            case Kind.Downloads: SetFan(!_fanOpen); return;
+            case Kind.Trash: Launcher.Launch("shell:RecycleBinFolder"); return;
+        }
+        SetFan(false);
+        if (it.Windows.Count == 0)
+        {
+            if (it.Pin != null) Launcher.Launch(it.Pin.Path, it.Pin.Args);
+            else if (it.ExePath != null) Launcher.Launch(it.ExePath);
+            it.BounceStart = DateTime.Now;
+            _loop.Kick();
+            return;
+        }
+        // Ask Windows directly instead of trusting the last snapshot: after a minimize, Windows often still
+        // reports the minimized window as the active one. That made the next click "minimize" it again (nothing).
+        var fg = GetForegroundWindow();
+        int idx = it.Windows.FindIndex(w => w.Hwnd == fg);
+        bool inFront = idx >= 0 && IsWindowVisible(fg) && !IsIconic(fg);
+        if (!inFront)
+        {
+            // Bring back the window you used last; if it's minimized, that one is restored.
+            Native.Activate(idx >= 0 ? fg : it.Windows[0].Hwnd);
+        }
+        else if (it.Windows.Count > 1) Native.Activate(it.Windows[(idx + 1) % it.Windows.Count].Hwnd);
+        else Native.Minimize(fg);
+        _hub.Refresh();
+    }
+
+    private Item? _menuItem;
+
+    /// <summary>The right-click menu for a dock item, in the glass style of mockup D4.</summary>
+    private void ShowMenu(Item it)
+    {
+        if (it.Kind == Kind.Separator || _hwnd == IntPtr.Zero) return;
+        HidePreview();
+        SetFan(false);
+        var m = new GlassMenu(_t, _s.Blur);
+        var icon = (it.Tile.Background as ImageBrush)?.ImageSource;
+        if (it.Kind == Kind.App)
+        {
+            int n = it.Windows.Count;
+            m.Header(icon, _t.Accent, null, it.Name, n == 0 ? "Not running" : n == 1 ? "1 window" : n + " windows");
+            if (n > 0)
+            {
+                m.Separator();
+                var front = GetForegroundWindow();
+                foreach (var w in it.Windows.Take(12))
+                {
+                    var hwnd = w.Hwnd;
+                    string title = w.Title.Length > 0 ? w.Title : it.Name;
+                    m.Radio(w.Minimized ? title + " (minimized)" : title, hwnd == front, () => { Native.Activate(hwnd); _hub.Refresh(); });
+                }
+            }
+            m.Separator();
+            string? exe = it.Pin?.Path ?? it.ExePath;
+            if (exe != null)
+                m.Item(n > 0 ? "New window" : "Open", n > 0 ? MenuIcons.Plus : MenuIcons.Open, () => { Launcher.Launch(exe, it.Pin?.Args); it.BounceStart = DateTime.Now; _loop.Kick(); });
+            if (it.Pin != null || it.ExePath is { Length: > 0 })
+            {
+                var pin = it.Pin;
+                string? path = it.ExePath;
+                m.Toggle("Keep in Dock", MenuIcons.Pin, pin != null, on =>
+                {
+                    if (!on && pin != null) _s.Pinned.Remove(pin);
+                    else if (on && pin != null && !_s.Pinned.Contains(pin)) _s.Pinned.Add(pin);
+                    else if (on && pin == null && path != null) { pin = new PinnedApp { Name = it.Name, Path = path }; _s.Pinned.Add(pin); }
+                    _s.Save();
+                    _itemsKey = "";
+                    OnHubChanged();
+                });
+            }
+            var target = it.ExePath ?? (it.Pin != null ? Launcher.Target(it.Pin.Path) : null);
+            if (target != null && File.Exists(target)) m.Item("Show in File Explorer", MenuIcons.Folder, () => Launcher.ShowInExplorer(target));
+            if (n > 0)
+            {
+                m.Separator();
+                var wins = it.Windows.ToList();
+                m.Item(n > 1 ? $"Close all {n} windows" : "Close window", MenuIcons.Close,
+                    () => { foreach (var w in wins) PostMessage(w.Hwnd, WM_SYSCOMMAND, new IntPtr(SC_CLOSE), IntPtr.Zero); });
+            }
+        }
+        else if (it.Kind == Kind.Downloads)
+        {
+            int count = 0;
+            try { count = new DirectoryInfo(Launcher.Downloads).EnumerateFileSystemInfos().Count(f => (f.Attributes & FileAttributes.Hidden) == 0); } catch { }
+            m.Header(icon, _t.Accent, MenuIcons.Folder, "Downloads", count == 1 ? "1 item" : count + " items");
+            m.Separator();
+            m.Item("Open Downloads", MenuIcons.Open, () => Launcher.Launch(Launcher.Downloads));
+            m.Separator();
+            m.Caption("Sort by");
+            foreach (var (key, label) in new[] { ("date", "Date added"), ("name", "Name"), ("kind", "Kind") })
+                m.Radio(label, _s.DownloadsSort == key, () => { _s.DownloadsSort = key; _s.Save(); });
+        }
+        else if (it.Kind == Kind.Trash)
+        {
+            var (items, bytes) = Launcher.RecycleBinInfo();
+            string note = items < 0 ? "" : items == 0 ? "Empty" : (items == 1 ? "1 item" : items + " items") + " · " + Launcher.FormatSize(bytes);
+            m.Header(icon, Color.FromRgb(0xE2, 0xE8, 0xF0), MenuIcons.Trash, "Recycle Bin", note, Color.FromRgb(0x33, 0x41, 0x55));
+            m.Separator();
+            m.Item("Open Recycle Bin", MenuIcons.Open, () => Launcher.Launch("shell:RecycleBinFolder"));
+            m.Separator();
+            bool any = items != 0;
+            m.Item("Empty Recycle Bin…", MenuIcons.Trash, Launcher.EmptyRecycleBin,
+                note: any ? "Asks first. Files can\u2019t be brought back." : "Nothing to empty", danger: true, enabled: any);
+        }
+
+        _menuOpen = true;
+        _menuItem = it;
+        m.Closed += (_, _) => { _menuOpen = false; _menuItem = null; UpdateHidden(); _loop.Kick(); };
+        GetWindowRect(_hwnd, out RECT wr);
+        int cx = wr.Left + (int)Math.Round((it.X + it.Size / 2) * _scale);
+        int edge = wr.Top + (int)Math.Round((Canvas.GetTop(it.Tile) - 12) * _scale);
+        m.Open(cx, edge, above: true, _scale);
+        _loop.Kick();
+    }
+
+    // ───────────────────────── window previews ─────────────────────────
+
+    private void OnHoverChanged()
+    {
+        var it = _hoverItem;
+        if (!_s.DockPreviews || it == null || it.Kind != Kind.App || it.Windows.Count == 0 || _fanOpen || _menuOpen || _drag != null || _press != null)
+        {
+            _previewTimer.Stop();
+            return;
+        }
+        if (_preview != null) { if (_previewItem != it) ShowPreview(it, false); return; } // already open: switch straight away
+        _previewTimer.Stop();
+        _previewTimer.Start();
+    }
+
+    private void MaybeShowPreview()
+    {
+        var it = _hoverItem;
+        if (it == null || it.Kind != Kind.App || it.Windows.Count == 0 || _fanOpen || _menuOpen || _slide.Value > 0.5) return;
+        ShowPreview(it, false);
+    }
+
+    private void ShowPreview(Item it, bool onlyIfChanged)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        if (onlyIfChanged && _preview != null && _previewItem == it && _preview.Key == WindowPreview.KeyOf(it.Windows)) return;
+        if (_preview == null)
+        {
+            _preview = new WindowPreview(_t, _s.Blur);
+            _preview.Picked += hwnd => { HidePreview(); Native.Activate(hwnd); _hub.Refresh(); };
+        }
+        _previewItem = it;
+        _previewLeave = DateTime.MaxValue;
+        GetWindowRect(_hwnd, out RECT wr);
+        int P(double v) => (int)Math.Round(v * _scale);
+        // Above the icon at full magnification, so the card never covers it.
+        double iconTop = _winH - BottomMargin - Pad - S * MaxScale;
+        var icon = (it.Tile.Background as ImageBrush)?.ImageSource;
+        try
+        {
+            _preview.Present(it.Name, it.Windows, icon, wr.Left + P(it.X + it.Size / 2), wr.Top + P(iconTop - 8), _scale);
+        }
+        catch (Exception ex) { Log.Write("preview: " + ex.Message); HidePreview(); }
+        _loop.Kick();
+    }
+
+    private void HidePreview()
+    {
+        _previewTimer.Stop();
+        if (_preview == null) return;
+        _preview.Dismiss();
+        _preview = null;
+        _previewItem = null;
+        _previewLeave = DateTime.MaxValue;
+        _loop.Kick();
+    }
+
+    /// <summary>Keep the preview open while the mouse is on the icon, on the card, or crossing the gap between them.</summary>
+    private void CheckPreviewHover(POINT p)
+    {
+        if (_preview == null || _previewItem == null) return;
+        var it = _previewItem;
+        GetWindowRect(_hwnd, out RECT wr);
+        int P(double v) => (int)Math.Round(v * _scale);
+        var card = _preview.CardPx;
+        int l = wr.Left + P(it.X) - 4, r = wr.Left + P(it.X + it.Size) + 4;
+        bool overBridge = p.X >= l && p.X <= r && p.Y >= card.Bottom - 2 && p.Y <= wr.Bottom;
+        bool over = _preview.Contains(p) || overBridge || _hoverItem == it;
+        if (over) _previewLeave = DateTime.MaxValue;
+        else if (_previewLeave == DateTime.MaxValue) _previewLeave = DateTime.Now;
+        else if ((DateTime.Now - _previewLeave).TotalMilliseconds > 250) HidePreview();
+    }
+
+    // ───────────────────────── Downloads fan ─────────────────────────
+
+    private void SetFan(bool open)
+    {
+        if (open == _fanOpen) return;
+        _fanOpen = open;
+        if (open)
+        {
+            HidePreview();
+            _fanOpenedOver = _hub.Foreground?.Hwnd ?? IntPtr.Zero;
+            foreach (var f in _fan) _root.Children.Remove(f.Root);
+            _fan.Clear();
+            // As many files as fit between the dock and the top bar (at most 10).
+            double step = S + 10, panelH = S + 2 * Pad;
+            int count = (int)Math.Clamp(Math.Floor((_maxH - panelH - BottomMargin - 14 - 40) / step) - 1, 2, 10);
+            var files = Launcher.RecentDownloads(count, _s.DownloadsSort);
+            foreach (var file in files) _fan.Add(NewFanItem(file));
+            _fan.Add(NewFanItem(null)); // "Open in File Explorer" at the top
+            foreach (var f in _fan) _root.Children.Add(f.Root);
+            // Close when you click anywhere that isn't the fan or the dock.
+            _fanHook ??= MouseHook.Listen(pt => { if (_fanOpen && !OnDock(pt) && !InMenu(pt)) SetFan(false); });
+        }
+        else
+        {
+            _fanHook?.Dispose();
+            _fanHook = null;
+        }
+        UpdateHidden();
+        _loop.Kick();
+    }
+
+    private FanItem NewFanItem(FileSystemInfo? file)
+    {
+        var f = new FanItem { File = file! };
+        double size = S * 1.0;
+        f.Icon.Width = size; f.Icon.Height = size;
+        if (file == null) f.Icon.Child = new FolderIcon();
+        else if (IconCache.Get(file.FullName, 128) is ImageSource img) f.Icon.Background = IconCache.Brush(img);
+        string text = file?.Name ?? "Open in File Explorer";
+        if (text.Length > 34) text = text[..22] + "…" + text[^10..];
+        var tb = Ui.Text(text, _fg, 12, FontWeights.SemiBold);
+        f.Label.Child = tb;
+        f.Label.Background = Theme.Brush(_t.Tooltip);
+        f.Label.BorderBrush = Theme.Brush(_t.Line);
+        f.Label.BorderThickness = new Thickness(1);
+        f.Label.CornerRadius = new CornerRadius(8);
+        f.Label.Padding = new Thickness(9, 3, 9, 4);
+        f.Label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        f.LabelW = f.Label.DesiredSize.Width;
+        f.Root.Children.Add(f.Label);
+        f.Root.Children.Add(f.Icon);
+        Canvas.SetLeft(f.Label, -f.LabelW - 8);
+        Canvas.SetTop(f.Label, (size - f.Label.DesiredSize.Height) / 2);
+        f.Root.Width = size; f.Root.Height = size;
+        f.Root.Background = Brushes.Transparent;
+        f.Root.Cursor = Cursors.Arrow;
+        f.Root.RenderTransformOrigin = new Point(0.5, 0.5);
+        Panel.SetZIndex(f.Root, 4); // over the folder: the files rise out of its top
+        Ui.AutomationName(f.Root, text);
+        // Click to open; drag to put the file somewhere else (a folder, the Recycle Bin, an app).
+        f.Root.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            _fanPress = f;
+            _fanPressPt = e.GetPosition(_root);
+        };
+        f.Root.MouseMove += (_, e) =>
+        {
+            if (_fanPress != f || file == null || e.LeftButton != MouseButtonState.Pressed) return;
+            var d = e.GetPosition(_root) - _fanPressPt;
+            if (Math.Abs(d.X) < 5 && Math.Abs(d.Y) < 5) return;
+            _fanPress = null;
+            f.Root.Opacity = 0.5;
+            bool dropped = FileDrag.Drag(f.Root, _hwnd, file.FullName);
+            f.Root.Opacity = 1;
+            _dropItem = null;
+            // Close the fan after a drop, or if the file went anywhere (it's no longer what the fan shows).
+            if (dropped || !File.Exists(file.FullName) && !Directory.Exists(file.FullName)) SetFan(false);
+            _loop.Kick();
+        };
+        f.Root.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (_fanPress != f) return;
+            _fanPress = null;
+            Launcher.Launch(file?.FullName ?? Launcher.Downloads);
+            SetFan(false);
+        };
+        f.Root.MouseRightButtonDown += (_, e) => e.Handled = true;
+        f.Root.MouseRightButtonUp += (_, e) => { e.Handled = true; if (file != null) ShowFileMenu(f, file); };
+        var hover = Theme.Brush(Theme.Lerp(_t.Tooltip, _t.Accent, 0.55));
+        f.Root.MouseEnter += (_, _) => f.Label.Background = hover;
+        f.Root.MouseLeave += (_, _) => f.Label.Background = Theme.Brush(_t.Tooltip);
+        return f;
+    }
+
+    private static bool InMenu(POINT pt)
+    {
+        var m = GlassMenu.Current;
+        if (m == null) return false;
+        var r = m.CardPx;
+        return pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom;
+    }
+
+    /// <summary>The right-click menu for a file in the Downloads fan.</summary>
+    private void ShowFileMenu(FanItem f, FileSystemInfo file)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        GlassMenu.Current?.CloseMenu();
+        string path = file.FullName;
+        bool isDir = file is DirectoryInfo;
+        var m = new GlassMenu(_t, _s.Blur);
+        string note;
+        try
+        {
+            file.Refresh();
+            note = (isDir ? "Folder" : Launcher.FormatSize(((FileInfo)file).Length)) + " · " + file.LastWriteTime.ToString("d MMM, HH:mm");
+        }
+        catch { note = ""; }
+        m.Header(IconCache.Get(path, 64), null, null, file.Name, note);
+        m.Separator();
+        m.Item("Open", MenuIcons.Open, () => { Launcher.Launch(path); SetFan(false); });
+        if (!isDir) m.Item("Open with…", MenuIcons.Open, () => { FileDrag.OpenWith(path); SetFan(false); });
+        m.Item("Show in File Explorer", MenuIcons.Folder, () => { Launcher.ShowInExplorer(path); SetFan(false); });
+        m.Separator();
+        m.Item("Copy", MenuIcons.Copy, () => FileDrag.Copy(path), note: "Paste it in a folder or an app");
+        m.Item("Copy as path", MenuIcons.Copy, () => FileDrag.CopyPath(path));
+        m.Separator();
+        m.Item("Move to Recycle Bin", MenuIcons.Trash, () => { FileDrag.Recycle(new[] { path }); SetFan(false); }, danger: true);
+
+        // Next to the file, on the side away from its name.
+        GetWindowRect(_hwnd, out RECT wr);
+        double left = Canvas.GetLeft(f.Root), top = Canvas.GetTop(f.Root);
+        int ax = wr.Left + (int)Math.Round((left + f.Root.Width + 12 + 24) * _scale);
+        int ay = wr.Top + (int)Math.Round(top * _scale);
+        m.Open(ax, ay, above: false, _scale);
+    }
+
+    /// <summary>The dock icon at a point in the window that takes dropped files (an app or the Recycle Bin).</summary>
+    private Item? DropTarget(Point p)
+    {
+        if (p.Y < _panelTop - S * 0.7) return null;
+        foreach (var it in _items)
+            if (it.Kind is Kind.App or Kind.Trash && p.X >= it.X - Gap / 2 && p.X < it.X + it.Size + Gap / 2) return it;
+        return null;
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        var p = e.GetPosition(_root);
+        _mouseX = p.X; _mouseY = p.Y;
+        var files = FileDrag.Files(e.Data);
+        var it = files is { Length: > 0 } ? DropTarget(p) : null;
+        if (it != null && it.Kind == Kind.App && (it.ExePath ?? it.Pin?.Path) == null) it = null;
+        _dropItem = it;
+        e.Effects = it == null ? DragDropEffects.None : it.Kind == Kind.Trash ? DragDropEffects.Move : DragDropEffects.Copy;
+        e.Handled = true;
+        _loop.Kick();
+    }
+
+    private void OnDrop(object sender, DragEventArgs e)
+    {
+        var files = FileDrag.Files(e.Data);
+        var it = files is { Length: > 0 } ? DropTarget(e.GetPosition(_root)) : null;
+        _dropItem = null;
+        e.Handled = true;
+        if (it == null || files == null) { e.Effects = DragDropEffects.None; return; }
+        if (it.Kind == Kind.Trash)
+        {
+            FileDrag.Recycle(files);
+            e.Effects = DragDropEffects.Move;
+        }
+        else
+        {
+            string? exe = it.ExePath ?? (it.Pin != null ? Launcher.Target(it.Pin.Path) ?? it.Pin.Path : null);
+            if (exe == null) { e.Effects = DragDropEffects.None; return; }
+            Launcher.Launch(exe, string.Join(" ", files.Select(f => "\"" + f + "\"")));
+            it.BounceStart = DateTime.Now;
+            e.Effects = DragDropEffects.Copy;
+        }
+        _loop.Kick();
+    }
+
+    /// <summary>True when a screen point is on something of the dock's (an icon, the panel, a fan item).</summary>
+    private bool OnDock(POINT pt)
+    {
+        if (_hwnd == IntPtr.Zero) return false;
+        GetWindowRect(_hwnd, out RECT wr);
+        if (pt.X < wr.Left || pt.X >= wr.Right || pt.Y < wr.Top || pt.Y >= wr.Bottom) return false;
+        var p = new Point((pt.X - wr.Left) / _scale, (pt.Y - wr.Top) / _scale);
+        // Only what you can see counts: the name label and the fan's files stay in the tree, faded out and
+        // not clickable, once they're gone, and a plain hit test would still find them there.
+        DependencyObject? hit = null;
+        VisualTreeHelper.HitTest(_root,
+            o => o is UIElement u && (!u.IsHitTestVisible || !u.IsVisible || u.Opacity < 0.05)
+                ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
+            r => { hit = r.VisualHit; return HitTestResultBehavior.Stop; },
+            new PointHitTestParameters(p));
+        return hit != null && hit != _root;
+    }
+
+    // ───────────────────────── hiding ─────────────────────────
+
+    private void CheckCursor()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        GetCursorPos(out POINT p);
+        var mon = PrimaryMonitor().rcMonitor;
+        bool atEdge = p.Y >= mon.Bottom - 2 && p.X >= _panelPx.Left - 40 && p.X <= _panelPx.Right + 40 && p.X >= mon.Left && p.X < mon.Right;
+        // Still on the dock: over the panel (and the strip below it to the screen edge), or over something the
+        // dock draws above it, such as a magnified icon. Not a fixed band above it: leaving the dock upward
+        // should hide it as soon as the mouse is clear of what you can see.
+        int pad = (int)(6 * _scale);
+        bool overDock = (p.X >= _panelPx.Left - pad && p.X <= _panelPx.Right + pad && p.Y >= _panelPx.Top - pad && p.Y <= mon.Bottom) || OnDock(p);
+        if (atEdge && !_revealed) { _revealed = true; UpdateHidden(); }
+        CheckPreviewHover(p);
+        if (_revealed)
+        {
+            if (overDock || _menuOpen || _fanOpen || _preview != null) _outsideSince = DateTime.MaxValue;
+            else if (_outsideSince == DateTime.MaxValue) _outsideSince = DateTime.Now;
+            else if ((DateTime.Now - _outsideSince).TotalMilliseconds > 400) { _revealed = false; _outsideSince = DateTime.MaxValue; UpdateHidden(); }
+        }
+    }
+
+    private void UpdateHidden()
+    {
+        bool hide = _s.DockHide switch
+        {
+            "never" => false,
+            "always" => !_revealed && !_fanOpen && !_menuOpen,
+            _ => Covered() && !_revealed && !_fanOpen && !_menuOpen,
+        };
+        double target = hide ? 1 : 0;
+        if (Math.Abs(_slide.Target - target) > 0.001) { _slide.Target = target; _loop.Kick(); }
+    }
+
+    /// <summary>
+    /// True when the dock would sit on top of something: the active window overlaps it, or any window on this
+    /// screen is maximized or full screen. Looking at every window (not just the active one) keeps the dock
+    /// hidden when you click a small window, such as a picture-in-picture video, over a maximized one.
+    /// </summary>
+    private bool Covered()
+    {
+        if (_hub.DesktopInFront) return false;
+        var mon = PrimaryMonitor().rcMonitor;
+        int h = (int)((S + 2 * Pad + BottomMargin) * _scale);
+        var zone = new RECT(_panelPx.Left, mon.Bottom - h, _panelPx.Right, mon.Bottom);
+        if (zone.Width <= 0) return false;
+        var fg = _hub.Foreground;
+        if (fg != null && !fg.Minimized && fg.Frame.Intersects(zone)) return true;
+        var primary = MonitorFromPoint(new POINT(), MONITOR_DEFAULTTOPRIMARY);
+        foreach (var w in _hub.Windows)
+        {
+            if (w.Minimized || !w.Frame.Intersects(zone)) continue;
+            if (MonitorFromWindow(w.Hwnd, MONITOR_DEFAULTTONEAREST) != primary) continue;
+            bool fullScreen = w.Frame.Left <= mon.Left && w.Frame.Right >= mon.Right && w.Frame.Bottom >= mon.Bottom;
+            if (fullScreen || IsZoomed(w.Hwnd)) return true;
+        }
+        return false;
+    }
+
+    // ───────────────────────── per-frame layout ─────────────────────────
+
+    private bool Frame(double dt)
+    {
+        bool moving = _slide.Step(dt);
+        if (_fanOpen ? _fanU < 1 : _fanU > 0)
+        {
+            _fanU = Math.Clamp(_fanU + (_fanOpen ? dt / FanOpenSec : -dt / FanCloseSec), 0, 1);
+            moving = true;
+        }
+        if (_folder != null) _folder.Open = _fanU;
+        double WinH = _winH;
+
+        double winW = _winW;
+        double panelH = S + 2 * Pad;
+        double slideY = _slide.Value * (panelH + BottomMargin + 6);
+        double panelBottom = WinH - BottomMargin + slideY;
+
+        // Base layout (no magnification) to find where the mouse is relative to each icon.
+        double baseW = BaseWidth();
+        double x0 = winW / 2 - baseW / 2 + SidePad;
+        double x = x0;
+        foreach (var it in _items)
+        {
+            double w = it.Kind == Kind.Separator ? 1 + 2 * Gap : S;
+            it.Center = x + w / 2;
+            x += w + Gap;
+        }
+
+        // Magnification: a smooth bump around the mouse.
+        // While a preview or a menu is open the icon under it stays magnified.
+        double mouseX = !double.IsNaN(_mouseX) ? _mouseX : (_previewItem ?? _menuItem)?.Center ?? double.NaN;
+        // While the Downloads fan is open, keep the dock still: the stack stays magnified unless the mouse is
+        // on the dock itself. (Between the fan's files the window is see-through, so the mouse "leaves" it
+        // there; that mustn't shrink the stack either.)
+        if (_fanOpen && (double.IsNaN(_mouseX) || _mouseY < panelBottom - panelH - 4))
+            mouseX = _items.FirstOrDefault(i => i.Kind == Kind.Downloads)?.Center ?? mouseX;
+        bool hovering = !double.IsNaN(mouseX) && _s.DockMagnify && _slide.Value < 0.5;
+        foreach (var it in _items)
+        {
+            double target = 1;
+            if (hovering && it.Kind != Kind.Separator)
+            {
+                double d = Math.Abs(mouseX - it.Center);
+                double range = S * 2.6;
+                if (d < range) target = 1 + (MaxScale - 1) * Math.Cos(d / range * Math.PI / 2);
+            }
+            it.Scale.Target = target;
+            moving |= it.Scale.Step(dt);
+        }
+
+        // Real layout with magnified sizes, centred.
+        double total = 2 * SidePad - Gap;
+        foreach (var it in _items) total += (it.Kind == Kind.Separator ? 1 + 2 * Gap : S * it.Scale.Value) + Gap;
+        double panelX = Math.Round(winW / 2 - total / 2);
+        Canvas.SetLeft(_panel, panelX);
+        Canvas.SetTop(_panel, panelBottom - panelH);
+        _panelTop = panelBottom - panelH;
+        _panel.Width = total; _panel.Height = panelH;
+
+        x = panelX + SidePad;
+        var now = DateTime.Now;
+        bool sliding = _drag != null || now < _slideUntil;
+        if (sliding) moving = true;
+        foreach (var it in _items)
+        {
+            if (it.Kind == Kind.Separator)
+            {
+                it.X = x; it.Size = 1 + 2 * Gap;
+                Canvas.SetLeft(it.Tile, x + Gap); Canvas.SetTop(it.Tile, panelBottom - panelH + 10);
+                it.Tile.Height = panelH - 20;
+                x += 1 + 2 * Gap + Gap;
+                continue;
+            }
+            double size = S * it.Scale.Value;
+            double bounce = 0;
+            double bt = (now - it.BounceStart).TotalSeconds;
+            if (bt < 1.6)
+            {
+                bounce = Math.Abs(Math.Sin(bt * Math.PI * 2.5)) * S * 0.4 * (1 - bt / 1.6);
+                moving = true;
+            }
+            it.X = x; it.Size = size;
+            // Icons slide to their new places while one is dragged (and just after it's dropped).
+            double drawX = x, lift = 0;
+            if (it == _drag)
+            {
+                drawX = _dragX - size / 2;
+                lift = S * 0.18;
+                it.DrawX.Value = it.DrawX.Target = drawX;
+            }
+            else if (sliding && it.Placed)
+            {
+                it.DrawX.Target = x;
+                if (it.DrawX.Step(dt)) moving = true;
+                drawX = it.DrawX.Value;
+            }
+            else it.DrawX.Value = it.DrawX.Target = x;
+            it.Placed = true;
+            Canvas.SetLeft(it.Tile, drawX); Canvas.SetTop(it.Tile, panelBottom - Pad - size - bounce - lift);
+            it.Tile.Width = size; it.Tile.Height = size;
+            it.Tile.Opacity = it == _drag ? 0.9 : 1;
+            Canvas.SetLeft(it.Dot, drawX + size / 2 - 2); Canvas.SetTop(it.Dot, panelBottom - 5);
+            x += size + Gap;
+        }
+
+        // Name label above the hovered icon
+        // (or above the icon files are being dragged onto, so you can see where they'll go)
+        var hi = _dropItem ?? _hoverItem;
+        bool showLabel = hi != null && _drag == null && hi.Kind != Kind.Separator && _slide.Value < 0.5
+            && (hi == _dropItem || (!_fanOpen && !_menuOpen && _preview == null));
+        if (showLabel && _labelText.Text != hi!.Name) _labelText.Text = hi.Name;
+        _label.Opacity = showLabel ? 1 : 0;
+        if (showLabel)
+        {
+            _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Canvas.SetLeft(_label, Math.Round(hi!.X + hi.Size / 2 - _label.DesiredSize.Width / 2));
+            Canvas.SetTop(_label, Math.Round(panelBottom - Pad - hi.Size - 12 - _label.DesiredSize.Height));
+        }
+
+        // Downloads fan: the folder's front tips open and the papers lift, then the files rise out of its top
+        // one after another onto a gentle curve to the right. Closing runs the same clock backwards: the files
+        // gather back into the folder, then the front shuts.
+        var stack = _items.FirstOrDefault(i => i.Kind == Kind.Downloads);
+        if (stack != null)
+        {
+            double u = _fanU;
+            int n = _fan.Count;
+            double gap = n > 1 ? Math.Min(0.07, 0.3 / (n - 1)) : 0;
+            double step = S + 10;
+            // Where a file starts: small and see-through, at the top of the folder's opening.
+            double inX = stack.X + stack.Size / 2 - S / 2;
+            double inY = panelBottom - Pad - stack.Size / 2 - S / 2 - stack.Size * 10 / 48;
+            for (int i = 0; i < n; i++)
+            {
+                var f = _fan[i];
+                double a = 0.22 + i * gap;
+                double k = FolderIcon.Seg(u, a, a + 0.4);
+                double e = FolderIcon.EaseBack(k);
+                double outX = stack.X + stack.Size / 2 - S / 2 + Math.Pow(i + 1, 1.6) * 2.4;
+                double outY = panelBottom - panelH - 14 - (i + 1) * step;
+                Canvas.SetLeft(f.Root, inX + (outX - inX) * e);
+                Canvas.SetTop(f.Root, inY + (outY - inY) * e);
+                double sc = 0.35 + 0.65 * e;
+                f.Root.Opacity = Math.Min(1, k * 3);
+                var tg = new TransformGroup();
+                tg.Children.Add(new ScaleTransform(sc, sc));
+                tg.Children.Add(new RotateTransform(-(i + 1) * 1.1 * e));
+                f.Root.RenderTransform = tg;
+                f.Label.Opacity = FolderIcon.Seg(u, a + 0.24, a + 0.4);
+                f.Root.Visibility = u > 0.001 ? Visibility.Visible : Visibility.Hidden;
+                f.Root.IsHitTestVisible = _fanOpen && u > 0.95;
+            }
+            if (!_fanOpen && u <= 0 && _fan.Count > 0)
+            {
+                foreach (var f in _fan) _root.Children.Remove(f.Root);
+                _fan.Clear();
+            }
+        }
+
+        // Remember where the panel is on screen (for the edge reveal and the overlap test), then blur behind it.
+        if (_hwnd != IntPtr.Zero)
+        {
+            GetWindowRect(_hwnd, out RECT wr);
+            int P(double v) => (int)Math.Round(v * _scale);
+            if (_slide.Target < 0.5 || _panelPx.Width == 0)
+                _panelPx = new RECT(wr.Left + P(panelX), wr.Top + P(WinH - BottomMargin - panelH), wr.Left + P(panelX + total), wr.Top + P(WinH - BottomMargin));
+            if (_backdrop != null)
+            {
+                int top = P(panelBottom - panelH);
+                var shapes = new List<BlurShape>();
+                if (top < P(WinH)) shapes.Add(new BlurShape(P(panelX), top, P(total), P(panelH), P(_panel.CornerRadius.TopLeft), P(_panel.CornerRadius.TopLeft)));
+                _backdrop.Update(wr, _hwnd, shapes);
+            }
+        }
+        return moving;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        HidePreview();
+        _fanHook?.Dispose();
+        _backdrop?.Close();
+        base.OnClosed(e);
+    }
+}

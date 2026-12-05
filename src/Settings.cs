@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace BarDock;
+
+internal sealed class PinnedApp
+{
+    public string Name { get; set; } = "";
+    /// <summary>An .exe, a shortcut (.lnk), a folder, a shell:AppsFolder\… id, or a URI such as ms-settings:</summary>
+    public string Path { get; set; } = "";
+    public string? Args { get; set; }
+    /// <summary>Optional exe file name that running windows of this app have, e.g. SystemSettings.exe.</summary>
+    public string? Match { get; set; }
+}
+
+/// <summary>Stored in %APPDATA%\BarDock\settings.json. Edit it and choose Restart from the bar's menu.</summary>
+internal sealed class Settings
+{
+    public string Theme { get; set; } = "dark";            // dark | light
+    public string Accent { get; set; } = "#3B82F6";
+    public bool Use24Hour { get; set; } = true;
+    public bool ShowWindowTitle { get; set; } = false;
+    public bool Blur { get; set; } = true;
+    public bool HideTaskbar { get; set; } = true;
+    public bool ShowDock { get; set; } = true;
+    public string DockHide { get; set; } = "dodge";        // dodge | always | never
+    public int DockIconSize { get; set; } = 48;
+    public bool DockMagnify { get; set; } = true;
+    public bool DockShowRunning { get; set; } = true;
+    public bool DockPreviews { get; set; } = true;
+    public string DownloadsSort { get; set; } = "date";   // date | name | kind
+    public List<PinnedApp> Pinned { get; set; } = new();
+    /// <summary>Show the background apps (tray icons) in the bar. Off gives them back to the Windows taskbar's tray.</summary>
+    public bool Tray { get; set; } = true;
+    /// <summary>Show background apps' menus in the glass style (where they're ordinary Windows menus).</summary>
+    public bool TrayGlassMenus { get; set; } = true;
+    /// <summary>Tray icons kept in the bar, in order. Empty until you change it: then the bar follows Windows' own choice.</summary>
+    public List<string>? TrayPinned { get; set; }
+    /// <summary>The order of the other tray icons in the Background apps card.</summary>
+    public List<string> TrayOrder { get; set; } = new();
+
+    [JsonIgnore] public bool Dark => !string.Equals(Theme, "light", StringComparison.OrdinalIgnoreCase);
+
+    public static string Folder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BarDock");
+    public static string FilePath => System.IO.Path.Combine(Folder, "settings.json");
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    public static Settings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json);
+                if (s != null) return s;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Keep the user's file: move it aside and start from the defaults.
+            Log.Write("settings: " + ex.Message + " (moved to settings.json.bad)");
+            try { File.Copy(FilePath, FilePath + ".bad", true); } catch { }
+        }
+        var d = new Settings { Pinned = DefaultPins() };
+        d.Save();
+        return d;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        }
+        catch (Exception ex) { Log.Write("save settings: " + ex.Message); }
+    }
+
+    private static List<PinnedApp> DefaultPins()
+    {
+        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var list = new List<PinnedApp>
+        {
+            new() { Name = "File Explorer", Path = System.IO.Path.Combine(win, "explorer.exe") },
+        };
+        foreach (var (name, path) in new[]
+        {
+            ("Microsoft Edge", System.IO.Path.Combine(pf86, @"Microsoft\Edge\Application\msedge.exe")),
+            ("Google Chrome", System.IO.Path.Combine(pf, @"Google\Chrome\Application\chrome.exe")),
+            ("Firefox", System.IO.Path.Combine(pf, @"Mozilla Firefox\firefox.exe")),
+            ("Visual Studio Code", System.IO.Path.Combine(local, @"Programs\Microsoft VS Code\Code.exe")),
+            ("Terminal", System.IO.Path.Combine(local, @"Microsoft\WindowsApps\wt.exe")),
+            ("Notepad", System.IO.Path.Combine(win, @"System32\notepad.exe")),
+        })
+        {
+            if (File.Exists(path))
+                list.Add(new PinnedApp { Name = name, Path = path, Match = name == "Terminal" ? "WindowsTerminal.exe" : null });
+        }
+        list.Add(new PinnedApp
+        {
+            Name = "Settings",
+            Path = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+            Match = "SystemSettings.exe",
+        });
+        return list;
+    }
+}
+
+internal static class Log
+{
+    private static readonly object Gate = new();
+    public static void Write(string msg)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                Directory.CreateDirectory(Settings.Folder);
+                File.AppendAllText(System.IO.Path.Combine(Settings.Folder, "log.txt"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+}
