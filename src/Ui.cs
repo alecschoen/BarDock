@@ -126,4 +126,27 @@ internal static class Ui
         RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
         b.Background = brush;
     }
+
+    /// <summary>The BarDock logo (docs/images/icon.svg), drawn at the given size.</summary>
+    public static FrameworkElement Logo(double size)
+    {
+        var c = new Canvas { Width = 824, Height = 824 };
+        void Box(double x, double y, double w, double h, double r, Brush fill)
+        {
+            var b = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(r), Background = fill };
+            Canvas.SetLeft(b, x - 100); Canvas.SetTop(b, y - 100);
+            c.Children.Add(b);
+        }
+        var bg = new LinearGradientBrush(Color.FromRgb(0x2A, 0x31, 0x42), Color.FromRgb(0x11, 0x15, 0x1F), 90);
+        var blue = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6));
+        Brush White(double a) => new SolidColorBrush(Color.FromArgb((byte)(a * 255), 255, 255, 255));
+        Box(100, 100, 824, 824, 185, bg);
+        Box(200, 220, 624, 44, 22, White(0.9));
+        Box(196, 672, 92, 92, 26, White(0.55));
+        Box(306, 626, 138, 138, 36, White(0.8));
+        Box(462, 560, 204, 204, 52, blue);
+        Box(684, 626, 138, 138, 36, White(0.8));
+        Box(550, 792, 28, 28, 14, blue);
+        return new Viewbox { Width = size, Height = size, Child = c };
+    }
 }

@@ -158,6 +158,12 @@ internal sealed class GlassMenu : Window
             if (glyph != null) b.Child = Icons.Line(glyph, 18, Theme.Brush(glyphColor ?? Colors.White), 1.9);
             pic = b;
         }
+        Header(pic, title, note);
+    }
+
+    /// <summary>The top of the menu with a picture of its own, such as the BarDock logo.</summary>
+    public void Header(UIElement pic, string title, string note)
+    {
         var name = Ui.Text(title, _fg, 13, FontWeights.SemiBold);
         var sub = Ui.Text(note, _sub, 11);
         var col = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };

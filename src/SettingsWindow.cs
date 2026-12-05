@@ -111,11 +111,7 @@ internal sealed class SettingsWindow : Window
 
         // ── sidebar ──
         var side = new StackPanel { Margin = new Thickness(10, 16, 10, 16) };
-        var tile = new Border
-        {
-            Width = 30, Height = 30, CornerRadius = new CornerRadius(8), Background = Theme.Brush(Accent),
-            Child = Icons.Line(MenuIcons.Bar, 18, Brushes.White, 1.8),
-        };
+        var tile = Ui.Logo(30);
         var names = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(Ui.Text("BarDock", _fg, 13, FontWeights.SemiBold));
         var v = typeof(App).Assembly.GetName().Version;

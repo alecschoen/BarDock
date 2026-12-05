@@ -12,6 +12,7 @@
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>assets\BarDock.ico</ApplicationIcon>
     <AssemblyName>BarDock</AssemblyName>
     <RootNamespace>BarDock</RootNamespace>
     <Version>0.9.0</Version>

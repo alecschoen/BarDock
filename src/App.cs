@@ -174,7 +174,7 @@ public sealed class App : Application
         var s = hub.Settings;
         var m = new GlassMenu(hub.Theme, s.Blur, 288);
         string version = typeof(App).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}" : "";
-        m.Header(null, hub.Theme.Accent, MenuIcons.Bar, "BarDock", "Top bar and dock · " + version);
+        m.Header(Ui.Logo(30), "BarDock", "Top bar and dock · " + version);
         m.Separator();
         bool startup = false;
         try { startup = StartsWithWindows; } catch { }

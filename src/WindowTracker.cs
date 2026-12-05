@@ -198,6 +198,8 @@ internal static class WindowTracker
               : Path.GetFileNameWithoutExtension(exePath);
         }
         catch { n = Path.GetFileNameWithoutExtension(exePath); }
+        // The new Notepad describes itself as "Notepad.exe".
+        if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n[..^4];
         // Some descriptions are long ("Microsoft Edge Browser Process"…); keep them short.
         if (n.Length > 28) n = Path.GetFileNameWithoutExtension(exePath);
         NameCache[exePath] = n;
