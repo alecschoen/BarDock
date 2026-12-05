@@ -223,7 +223,7 @@ internal sealed class SettingsWindow : Window
             case "dock":
                 Add(Toggle("Show the dock", null, _s.ShowDock, on => _s.ShowDock = on));
                 Add(Row("Icon size", null, SizeSlider()));
-                Add(Toggle("Magnify icons under the mouse", null, _s.DockMagnify, on => _s.DockMagnify = on));
+                Add(Toggle("Magnify icons under the mouse", "When off, icons rise in a gentle wave instead", _s.DockMagnify, on => _s.DockMagnify = on));
                 Add(Row("Hide the dock", null, Segments(new[] { ("dodge", "When covered"), ("always", "Always"), ("never", "Never") }, _s.DockHide, k =>
                 {
                     _s.DockHide = k;
@@ -565,12 +565,14 @@ internal sealed class SettingsWindow : Window
         {
             double size = Math.Round(_s.DockIconSize * 0.55);
             double[] bump = _s.DockMagnify ? new[] { 1, 1.12, 1.4, 1.12, 1, 1, 1 } : new double[] { 1, 1, 1, 1, 1, 1, 1 };
+            double[] wave = { 0, 0.07, 0.2, 0.07, 0, 0, 0 };
             var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
             int i = 0;
             foreach (var pin in _s.Pinned.Take(6))
             {
                 double sz = size * bump[i];
                 var tile = new Border { Width = sz, Height = sz };
+                if (!_s.DockMagnify) tile.RenderTransform = new TranslateTransform(0, -size * wave[i]);
                 if (IconCache.Get(pin.Path, 64) is ImageSource img) tile.Background = IconCache.Brush(img);
                 else { tile.Background = Theme.Brush(Accent); tile.CornerRadius = new CornerRadius(sz * 0.22); }
                 icons.Children.Add(DockSlot(tile, i == 0 ? accent : null, i));

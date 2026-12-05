@@ -50,7 +50,8 @@ change the volume, it shows that; scroll over it to adjust.
 ### The dock
 
 Pinned apps come first, then other open apps, then Downloads and the Recycle
-Bin. Icons magnify under the mouse (you can turn that off). Clicking an icon
+Bin. Icons magnify under the mouse; turn that off and they rise in a gentle
+wave instead, without changing size. Clicking an icon
 starts the app, switches to it, or cycles through its windows. Hovering over a
 running app shows live previews of its windows:
 
@@ -121,7 +122,7 @@ remove one.
 - Virtual desktop dots, the app in front (and optionally the window title)
 - Tray icons hosted by BarDock itself, with glass-style menus, pinning and
   drag-to-reorder
-- Dock with pinned and running apps, magnification, live window previews,
+- Dock with pinned and running apps, magnification (or a gentle wave), live window previews,
   drag-to-reorder and file drops
 - Downloads stack that fans out your newest files, with drag-out and
   File Explorer's right-click actions

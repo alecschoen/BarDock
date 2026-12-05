@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The dock moves even with magnify off.** Icons rise in a gentle wave that
+  follows the mouse: the one under it rises most and its neighbours a little.
+  Nothing changes size, so icons never shift sideways. The settings preview
+  shows it too.
+
 ## 0.9
 
 First public release.

@@ -34,6 +34,8 @@ internal sealed class Dock : Window
         public readonly Border Tile = new();
         public readonly Ellipse Dot = new() { Width = 4, Height = 4 };
         public readonly Smooth Scale = new(1, 18);
+        /// <summary>How far the icon rises in the wave that follows the mouse when magnify is off (in DIPs).</summary>
+        public readonly Smooth Rise = new(0, 16);
         public DateTime BounceStart = DateTime.MinValue;
         public double X, Size, Center;
         /// <summary>Where the icon is drawn while things slide around during a drag (X is its slot).</summary>
@@ -956,18 +958,33 @@ internal sealed class Dock : Window
         // there; that mustn't shrink the stack either.)
         if (_fanOpen && (double.IsNaN(_mouseX) || _mouseY < panelBottom - panelH - 4))
             mouseX = _items.FirstOrDefault(i => i.Kind == Kind.Downloads)?.Center ?? mouseX;
-        bool hovering = !double.IsNaN(mouseX) && _s.DockMagnify && _slide.Value < 0.5;
+        bool near = !double.IsNaN(mouseX) && _slide.Value < 0.5;
+        bool hovering = near && _s.DockMagnify;
+        // With magnify off the icons keep their size; instead a gentle wave follows the mouse: the icon under
+        // it rises most and its neighbours a little, so nothing shifts sideways.
+        bool wave = near && !_s.DockMagnify && _drag == null;
         foreach (var it in _items)
         {
-            double target = 1;
-            if (hovering && it.Kind != Kind.Separator)
+            double target = 1, rise = 0;
+            if (it.Kind != Kind.Separator)
             {
                 double d = Math.Abs(mouseX - it.Center);
-                double range = S * 2.6;
-                if (d < range) target = 1 + (MaxScale - 1) * Math.Cos(d / range * Math.PI / 2);
+                if (hovering)
+                {
+                    double range = S * 2.6;
+                    if (d < range) target = 1 + (MaxScale - 1) * Math.Cos(d / range * Math.PI / 2);
+                }
+                else if (wave)
+                {
+                    double r = d / (S * 1.05);
+                    rise = S * 0.2 * Math.Exp(-r * r);
+                    if (rise < 0.3) rise = 0;
+                }
             }
             it.Scale.Target = target;
             moving |= it.Scale.Step(dt);
+            it.Rise.Target = rise;
+            moving |= it.Rise.Step(dt);
         }
 
         // Real layout with magnified sizes, centred.
@@ -1018,7 +1035,7 @@ internal sealed class Dock : Window
             }
             else it.DrawX.Value = it.DrawX.Target = x;
             it.Placed = true;
-            Canvas.SetLeft(it.Tile, drawX); Canvas.SetTop(it.Tile, panelBottom - Pad - size - bounce - lift);
+            Canvas.SetLeft(it.Tile, drawX); Canvas.SetTop(it.Tile, panelBottom - Pad - size - bounce - lift - it.Rise.Value);
             it.Tile.Width = size; it.Tile.Height = size;
             it.Tile.Opacity = it == _drag ? 0.9 : 1;
             Canvas.SetLeft(it.Dot, drawX + size / 2 - 2); Canvas.SetTop(it.Dot, panelBottom - 5);
@@ -1036,7 +1053,7 @@ internal sealed class Dock : Window
         {
             _label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Canvas.SetLeft(_label, Math.Round(hi!.X + hi.Size / 2 - _label.DesiredSize.Width / 2));
-            Canvas.SetTop(_label, Math.Round(panelBottom - Pad - hi.Size - 12 - _label.DesiredSize.Height));
+            Canvas.SetTop(_label, Math.Round(panelBottom - Pad - hi.Size - hi.Rise.Value - 12 - _label.DesiredSize.Height));
         }
 
         // Downloads fan: the folder's front tips open and the papers lift, then the files rise out of its top
