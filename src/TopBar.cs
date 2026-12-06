@@ -339,6 +339,10 @@ internal sealed partial class TopBar : Window
         return g;
     }
 
+    /// <summary>The open music card's height. Its content sits centred in it.</summary>
+    private const double MusicH = 140;
+    private Grid? _times;
+
     private FrameworkElement BuildMusicExpanded()
     {
         _songTitle.FontWeight = FontWeights.Bold; _songTitle.FontSize = 14; _songTitle.Foreground = _fg; _songTitle.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -394,8 +398,12 @@ internal sealed partial class TopBar : Window
         top.Cursor = Cursors.Hand;
         top.ToolTip = "Go to the app that’s playing";
         top.MouseLeftButtonUp += (_, e) => { e.Handled = true; GoToMediaApp(); };
-        var col = new StackPanel { Margin = new Thickness(14, 12, 14, 8), Children = { top, seek, times, buttons } };
-        return new Grid { Width = 380 - 2, Height = 150 - 2, Children = { col } };
+        _times = times;
+        // Centred, so the room above the cover and below the buttons is the same. The buttons' boxes are taller
+        // than their glyphs; the small pull-up keeps the glyphs, not the boxes, the same distance from the edge.
+        buttons.Margin = new Thickness(0, 0, 0, -6);
+        var col = new StackPanel { Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, Children = { top, seek, times, buttons } };
+        return new Grid { Width = 380 - 2, Height = MusicH - 2, Children = { col } };
     }
 
     // ───────────────────────── window setup ─────────────────────────
@@ -879,6 +887,7 @@ internal sealed partial class TopBar : Window
         var at = TimeSpan.FromSeconds(m.Duration.TotalSeconds * frac);
         _elapsed.Text = known ? Clock(at) : "";
         _remaining.Text = known ? "−" + Clock(m.Duration - at) : "";
+        if (_times != null) _times.Visibility = known ? Visibility.Visible : Visibility.Collapsed;
         if (_seekArea != null)
         {
             bool can = m.CanSeek && known;
@@ -949,7 +958,7 @@ internal sealed partial class TopBar : Window
         double w, h;
         bool big = _expanded && _mode != Mode.Volume && !CalendarOpen;
         if (big && _mode == Mode.Printing) { panel = _printE!; w = 340; h = 150; }
-        else if (big && (media.HasMedia || lingering)) { panel = _musicE; w = 380; h = 150; }
+        else if (big && (media.HasMedia || lingering)) { panel = _musicE; w = 380; h = MusicH; }
         else if (big) { panel = _idleE; w = 340; h = 96; }
         else
         {

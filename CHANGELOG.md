@@ -51,6 +51,8 @@ setup that opens once after updating. What's off costs nothing.
   beside it.
 - **Click the song to go to its app.** The player, or the browser window
   playing it, comes to the front.
+- **The music card is evenly spaced.** The song, the bar and the buttons sit
+  in the middle of the card, with as much room above as below.
 
 **Dock**
 
