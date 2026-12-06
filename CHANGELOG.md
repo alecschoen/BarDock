@@ -32,13 +32,25 @@ setup that opens once after updating. What's off costs nothing.
   left, layer and temperatures, with pause and stop. Bambu Lab (LAN mode),
   Klipper (Moonraker) and OctoPrint.
 - **File Explorer buttons.** While File Explorer is in front: where you are,
-  New folder, Copy path, Open in Terminal and Show hidden files.
+  New folder, Copy path, Open in Terminal and Show hidden files, as plain
+  words. When the bar runs short of room they fold into a "•••" menu (and
+  window tabs into "+N") rather than run into the clock.
 - **Window tabs.** When the app in front has several windows, they show as
   tabs in the bar. Click one to switch, middle-click to close it.
 - **App menu.** Clicking the app's name lists its windows and can minimise,
   zoom, close or quit it, or show it in File Explorer.
-- **Hide the bar with a shortcut** (Win+Ctrl+T unless you pick another).
+- **Hide the bar with a shortcut** (Win+Ctrl+B unless you pick another).
   While it's hidden, push the mouse against the top edge to peek at it.
+- **Brightness in the clock.** When the screen's brightness changes, the clock
+  island shows it the way it shows the volume; scroll on it to adjust.
+  Windows still shows its own brightness pop-up as well.
+- **BarDock's volume pop-up.** The volume keys show the change in the clock
+  island instead of Windows' pop-up.
+- **Seek in the music card.** Click or drag on the progress bar to jump
+  through the song (when the app allows it), with the time gone and left
+  beside it.
+- **Click the song to go to its app.** The player, or the browser window
+  playing it, comes to the front.
 
 **Dock**
 
@@ -48,12 +60,24 @@ setup that opens once after updating. What's off costs nothing.
   orange dot can stay on it until you open it.
 - **Two more motions without magnify:** Lift (only the icon under the mouse
   rises) and Springy (it grows a little and springs back).
-- **Recent apps.** The last 3 apps you closed, after a divider.
+- **Recent apps.** The last 3 apps you closed, after a divider. Store apps
+  (the new Outlook, Notepad, Calculator) count too.
+- **Stacks among your pinned apps.** Drag Downloads or any stack in between
+  the pinned apps, or back to the right.
+- **Downloads can be removed** from the dock (right-click → Remove from Dock);
+  Settings → Dock brings it back.
+- **A divider before open apps** is now an option, off unless you turn it on.
+- **The folder opens with every view.** Grid and List lift the folder's lid
+  the way Fan does.
 - **Only this desktop's windows.** With several virtual desktops, the dock
   shows the apps open on the one you're on.
 - **Stacks can show their newest file** on a little pile instead of the folder.
 
 **Screens and look**
+
+- **Settings apply without restarting.** Theme, accent, glass, icon size,
+  background apps, the taskbar and the dock's badges change in a moment; the
+  bar and dock are redrawn in place.
 
 - **The bar and the dock on any screen.** The main screen, all of them, or
   the ones you pick, in Settings → Screens & corners. Your choice survives
@@ -66,6 +90,8 @@ setup that opens once after updating. What's off costs nothing.
 **Fixes**
 
 - List-view rows no longer run under the scrollbar.
+- With the Windows taskbar showing, the dock sits above it instead of over
+  it.
 - Media problems are logged with the reason, so they can be looked into.
 
 ## 0.10

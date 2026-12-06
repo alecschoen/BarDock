@@ -12,7 +12,8 @@ namespace BarDock;
 internal sealed class Hub : IDisposable
 {
     public Settings Settings { get; }
-    public Theme Theme { get; }
+    /// <summary>The colours; made afresh when the look changes (the bars and docks are then made again).</summary>
+    public Theme Theme { get; set; }
     public MediaWatcher Media { get; }
     public AudioVolume Audio { get; } = new();
     /// <summary>The background apps (tray icons); null when hosting them failed or is turned off.</summary>

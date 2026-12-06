@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -103,6 +104,9 @@ internal sealed partial class TopBar : Window
     private readonly TextBlock _songTitle = new(), _songArtist = new();
     private readonly Border _progress = new();
     private readonly Border _progressTrack = new();
+    private Border? _seekArea;
+    private double? _seeking;             // where along the song the mouse is while dragging on the bar (0..1)
+    private readonly TextBlock _elapsed = new(), _remaining = new();
     private readonly ContentControl _playPauseIcon = new();
     private readonly Border _volFill = new();
     private readonly TextBlock _volNum = new();
@@ -196,6 +200,7 @@ internal sealed partial class TopBar : Window
             _traySep = new Border { Width = 1, Height = 16, Background = Theme.Brush(_t.Line), Margin = new Thickness(5, 0, 5, 0) };
             _rightContent.Children.Add(_traySep);
             tray.Changed += FillTray;
+            _trayWatched = tray;
             FillTray();
         }
         int extrasAt = _rightContent.Children.Count;
@@ -214,9 +219,21 @@ internal sealed partial class TopBar : Window
         {
             // With the calendar on, clicking the clock opens the month (music and prints keep their own card).
             if (_s.Calendar && _mode == Mode.Idle) { ToggleCalendar(); return; }
+            // The song: go to the app that's playing it.
+            if (_mode == Mode.Music) { GoToMediaApp(); return; }
             if (!_expanded) { _expanded = true; UpdateIsland(); }
         };
-        _island.MouseWheel += (_, e) => { if (_mode == Mode.Volume) { NudgeVolume(e.Delta > 0 ? 2 : -2); e.Handled = true; } };
+        _island.MouseWheel += (_, e) =>
+        {
+            if (_mode != Mode.Volume) return;
+            e.Handled = true;
+            if (_levelBright)
+            {
+                if (DisplayBrightness.Last is int b && DisplayBrightness.Found is DisplayBrightness.Source.Laptop or DisplayBrightness.Source.Monitor)
+                    DisplayBrightness.Set(b + (e.Delta > 0 ? 5 : -5));
+            }
+            else NudgeVolume(e.Delta > 0 ? 2 : -2);
+        };
         _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); if (CalendarOpen) return; if (_expanded != _hovering) { _expanded = _hovering; UpdateIsland(); } };
         _root.Children.Add(_island);
         _root.Children.Add(_islandEdge);
@@ -333,9 +350,38 @@ internal sealed partial class TopBar : Window
         top.Children.Add(names);
 
         _progressTrack.Height = 4; _progressTrack.CornerRadius = new CornerRadius(2); _progressTrack.Background = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.2));
-        _progressTrack.Margin = new Thickness(0, 12, 0, 8);
+        _progressTrack.VerticalAlignment = VerticalAlignment.Center;
         _progress.Height = 4; _progress.CornerRadius = new CornerRadius(2); _progress.Background = _fg; _progress.HorizontalAlignment = HorizontalAlignment.Left; _progress.Width = 0;
         _progressTrack.Child = _progress;
+        // Click or drag along the bar to jump in the song; a taller strip than the bar, so it's easy to hit.
+        var seek = new Border { Height = 16, Background = Brushes.Transparent, Margin = new Thickness(0, 6, 0, 0), Child = _progressTrack };
+        _seekArea = seek;
+        double SeekFrac(MouseEventArgs e) => Math.Clamp(e.GetPosition(_progressTrack).X / Math.Max(1, _progressTrack.ActualWidth), 0, 1);
+        seek.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (!_hub.Media.CanSeek || _hub.Media.Duration <= TimeSpan.Zero) return;
+            _seeking = SeekFrac(e);
+            seek.CaptureMouse();
+            UpdateProgress();
+        };
+        seek.MouseMove += (_, e) => { if (_seeking != null) { _seeking = SeekFrac(e); UpdateProgress(); } };
+        seek.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (_seeking is not double f) return;
+            _seeking = null;
+            seek.ReleaseMouseCapture();
+            _hub.Media.Seek(TimeSpan.FromSeconds(_hub.Media.Duration.TotalSeconds * f));
+        };
+        seek.LostMouseCapture += (_, _) => { if (_seeking != null) { _seeking = null; UpdateProgress(); } };
+        foreach (var tb in new[] { _elapsed, _remaining })
+        {
+            tb.FontSize = 10.5; tb.Foreground = _sub;
+            System.Windows.Documents.Typography.SetNumeralAlignment(tb, FontNumeralAlignment.Tabular);
+        }
+        _remaining.HorizontalAlignment = HorizontalAlignment.Right;
+        var times = new Grid { Margin = new Thickness(0, 1, 0, 2), Children = { _elapsed, _remaining } };
 
         var prev = Ui.Button(Icons.Fill(Icons.Prev, 16, _fg), _t, () => _hub.Media.Previous(), "Previous", 30);
         var play = Ui.Button(_playPauseIcon, _t, () => _hub.Media.PlayPause(), "Play/Pause", 30);
@@ -343,7 +389,12 @@ internal sealed partial class TopBar : Window
         var buttons = Ui.Row(20, prev, play, next);
         buttons.HorizontalAlignment = HorizontalAlignment.Center;
 
-        var col = new StackPanel { Margin = new Thickness(14, 14, 14, 10), Children = { top, _progressTrack, buttons } };
+        // The song's cover and names: click them to go to the app that's playing it.
+        top.Background = Brushes.Transparent;
+        top.Cursor = Cursors.Hand;
+        top.ToolTip = "Go to the app that’s playing";
+        top.MouseLeftButtonUp += (_, e) => { e.Handled = true; GoToMediaApp(); };
+        var col = new StackPanel { Margin = new Thickness(14, 12, 14, 8), Children = { top, seek, times, buttons } };
         return new Grid { Width = 380 - 2, Height = 150 - 2, Children = { col } };
     }
 
@@ -356,6 +407,7 @@ internal sealed partial class TopBar : Window
         int pref = 1; // no Windows 11 rounded corners on the bar window itself
         DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+        ApplyBrightness();
 
         if (_s.Blur)
         {
@@ -549,8 +601,63 @@ internal sealed partial class TopBar : Window
         ApplyVisibility();
     }
 
+    // ───────────────────────── brightness in the island ─────────────────────────
+
+    private static Guid BrightnessGuid = new("8ffee2c6-2d01-46be-adb9-398addc5b4ff"); // GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
+    [DllImport("user32.dll")] private static extern IntPtr RegisterPowerSettingNotification(IntPtr recipient, ref Guid setting, int flags);
+    [DllImport("user32.dll")] private static extern bool UnregisterPowerSettingNotification(IntPtr handle);
+    private const int WM_POWERBROADCAST = 0x218, PBT_POWERSETTINGCHANGE = 0x8013;
+    private TrayHost? _trayWatched;
+    private IntPtr _brightNote;
+    private bool _brightOn, _brightFirst, _levelBright;
+
+    /// <summary>Start or stop showing brightness changes, to match the setting. Windows tells the bar when the
+    /// display's brightness changes (a laptop's keys, Windows' own slider); BarDock's own changes come as an event.</summary>
+    internal void ApplyBrightness() => WatchBrightness(_s.BrightnessIsland);
+
+    private void WatchBrightness(bool on)
+    {
+        on &= _hwnd != IntPtr.Zero;
+        if (on == _brightOn) return;
+        _brightOn = on;
+        if (on)
+        {
+            _brightFirst = true; // Windows sends the current value straight away: that isn't a change
+            _brightNote = RegisterPowerSettingNotification(_hwnd, ref BrightnessGuid, 0);
+            DisplayBrightness.Changed += ShowBrightness;
+        }
+        else
+        {
+            if (_brightNote != IntPtr.Zero) UnregisterPowerSettingNotification(_brightNote);
+            _brightNote = IntPtr.Zero;
+            DisplayBrightness.Changed -= ShowBrightness;
+        }
+    }
+
+    private void ShowBrightness(int v)
+    {
+        if (!_brightOn) return;
+        _levelBright = true;
+        _volCIcon.Content = Icons.Line(WeatherService.SunIcon, 16, _fg, 1.7);
+        _volFill.Width = 150 * v / 100.0;
+        _volNum.Text = v.ToString();
+        _volumeShownAt = DateTime.Now;
+        UpdateIsland();
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == WM_POWERBROADCAST && wParam.ToInt32() == PBT_POWERSETTINGCHANGE && _brightOn && lParam != IntPtr.Zero)
+        {
+            var g = Marshal.PtrToStructure<Guid>(lParam);
+            if (g == BrightnessGuid && Marshal.ReadInt32(lParam, 16) >= 4)
+            {
+                int v = Marshal.ReadInt32(lParam, 20);
+                DisplayBrightness.Last = v;
+                if (_brightFirst) _brightFirst = false;
+                else Dispatcher.BeginInvoke(new Action(() => ShowBrightness(Math.Clamp(v, 0, 100))));
+            }
+        }
         if (msg == WM_MOUSEACTIVATE) { handled = true; return new IntPtr(MA_NOACTIVATE); }
         if (msg == Hotkeys.WM_HOTKEY) { handled = true; int id = wParam.ToInt32(); Dispatcher.BeginInvoke(new Action(() => OnHotkey(id))); return IntPtr.Zero; }
         if (msg == _taskbarCreatedMsg)
@@ -757,6 +864,7 @@ internal sealed partial class TopBar : Window
         string icon = _lastMute || v == 0 ? Icons.Mute : v > 60 ? Icons.VolumeLoud : Icons.Volume;
         _volIcon.Content = Icons.Line(icon, 16, _fg, 1.7);
         _volCIcon.Content = Icons.Line(icon, 16, _fg, 1.7);
+        _levelBright = false;
         _volFill.Width = 150 * (_lastMute ? 0 : v) / 100.0;
         _volNum.Text = _lastMute ? "–" : v.ToString();
         _volBtn.ToolTip = (_lastMute ? "Muted" : $"Volume {v}%") + " · scroll to change";
@@ -765,8 +873,51 @@ internal sealed partial class TopBar : Window
     private void UpdateProgress()
     {
         var m = _hub.Media;
-        double frac = m.Duration.TotalSeconds > 0 ? Math.Clamp(m.LivePosition.TotalSeconds / m.Duration.TotalSeconds, 0, 1) : 0;
+        double frac = _seeking ?? (m.Duration.TotalSeconds > 0 ? Math.Clamp(m.LivePosition.TotalSeconds / m.Duration.TotalSeconds, 0, 1) : 0);
         _progress.Width = (380 - 2 - 28) * frac;
+        bool known = m.Duration > TimeSpan.Zero;
+        var at = TimeSpan.FromSeconds(m.Duration.TotalSeconds * frac);
+        _elapsed.Text = known ? Clock(at) : "";
+        _remaining.Text = known ? "−" + Clock(m.Duration - at) : "";
+        if (_seekArea != null)
+        {
+            bool can = m.CanSeek && known;
+            _seekArea.Cursor = can ? Cursors.Hand : null;
+            _seekArea.ToolTip = can ? null : "This app doesn’t let others move through the song";
+        }
+    }
+
+    private static string Clock(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+
+    /// <summary>Bring up the app that's playing: its window showing the song if there is one (a browser's tab), else any of its windows.</summary>
+    private void GoToMediaApp()
+    {
+        var m = _hub.Media;
+        string src = m.Source;
+        if (src.Length == 0) return;
+        // Media ids are the app's exe ("Spotify.exe"), a browser's own name, or a Store app's id.
+        string want = src.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? src[..^4] : src;
+        want = want.ToLowerInvariant() switch
+        {
+            "msedge" or "microsoftedge" => "msedge",
+            "308046b0af4a39cb" or "firefox" => "firefox",
+            "chrome" or "google chrome" => "chrome",
+            _ => want,
+        };
+        bool IsSource(AppWindow w)
+        {
+            string exe = System.IO.Path.GetFileNameWithoutExtension(w.ExePath);
+            if (exe.Length > 0 && (exe.Equals(want, StringComparison.OrdinalIgnoreCase)
+                || want.Contains('.') == false && want.Length >= 4 && exe.Contains(want, StringComparison.OrdinalIgnoreCase))) return true;
+            return src.Contains('!') && (WindowTracker.IsPackaged(w.ExePath) || w.AppKey.StartsWith("uwp:"))
+                && string.Equals(WindowTracker.AppIdOf(w), src, StringComparison.OrdinalIgnoreCase);
+        }
+        var wins = _hub.Windows.Where(IsSource).ToList();
+        var best = wins.FirstOrDefault(w => m.Title.Length > 0 && w.Title.Contains(m.Title, StringComparison.OrdinalIgnoreCase)) ?? wins.FirstOrDefault();
+        Log.Write("media: go to " + src + ", " + wins.Count + " window(s)");
+        if (best != null) { Native.Activate(best.Hwnd); _hub.Refresh(); }
+        else if (src.Contains('!')) Launcher.Launch(@"shell:AppsFolder\" + src);
+        else Log.Write("media: no window for " + src);
     }
 
     /// <summary>Decide what the centre shows and how big it is, then animate there.</summary>
@@ -806,6 +957,7 @@ internal sealed partial class TopBar : Window
             panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             w = Math.Max(_mode == Mode.Idle ? 150 : 170, panel.DesiredSize.Width + 32);
             h = 0; // compact: follows the bar height
+            _islRestW = w;
         }
 
         Ui.SetEqualizer(_eqC, panel == _musicC);
@@ -823,6 +975,8 @@ internal sealed partial class TopBar : Window
     }
 
     private double _islHTargetExpanded;
+    /// <summary>The island's width when it isn't opened up: what the left side keeps clear of.</summary>
+    private double _islRestW = 160;
 
     // ───────────────────────── per-frame layout ─────────────────────────
 
@@ -862,6 +1016,8 @@ internal sealed partial class TopBar : Window
         _base.Width = W; _base.Height = barY; _base.Opacity = a;
 
         // Side pills: shrink-wrapped while floating, stretched to the island when attached.
+        // The left side gives way before it reaches the island (at its resting width: a card opened over it is fine).
+        FitLeft(Math.Max(0, (W - _islRestW) / 2 - Lerp(Side, 0, a) - 10));
         _leftContent.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         _rightContent.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double lwFloat = _leftContent.DesiredSize.Width + 2, rwFloat = _rightContent.DesiredSize.Width + 2;
@@ -1060,6 +1216,12 @@ internal sealed partial class TopBar : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        WatchBrightness(false);
+        // Let go of everything shared, so a bar that's closed (a screen unplugged, the look changed) stops for good.
+        _hub.Changed -= OnHubChanged;
+        _hub.Media.Changed -= UpdateIsland;
+        if (_trayWatched != null) _trayWatched.Changed -= FillTray;
+        _clock.Stop(); _fast.Stop(); _slow.Stop(); _hoverTimer.Stop();
         _hub.ExtrasChanged -= BuildExtras;
         if (_watchedPrinter != null) _watchedPrinter.Changed -= OnPrinterChanged;
         _explorerTimer.Stop(); _peekTimer.Stop();

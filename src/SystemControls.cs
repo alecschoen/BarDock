@@ -386,9 +386,24 @@ internal static class DisplayBrightness
         }
     }
 
+    /// <summary>The brightness changed (0–100): from a laptop's keys or Windows (see the bar's power notification),
+    /// or set from BarDock. Raised on the UI thread.</summary>
+    public static event Action<int>? Changed;
+
+    public static void Announce(int value)
+    {
+        Last = Math.Clamp(value, 0, 100);
+        Changed?.Invoke(Last.Value);
+    }
+
+    /// <summary>The last brightness asked for or announced, if any (so the island can step it with the wheel).</summary>
+    public static int? Last { get; set; }
+
     /// <summary>Ask for a new brightness. Returns at once; the newest value wins.</summary>
     public static void Set(int value)
     {
+        Last = Math.Clamp(value, 0, 100);
+        Announce(Last.Value);
         lock (Gate)
         {
             _pending = Math.Clamp(value, 0, 100);

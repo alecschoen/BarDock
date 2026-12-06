@@ -59,6 +59,17 @@ internal sealed partial class SettingsWindow
         }));
         Add(Toggle("App menu", "Clicking the app’s name lists its windows, and can minimise, zoom or quit it", _s.AppMenu, on => _s.AppMenu = on));
 
+        Add(Toggle("Brightness in the clock", "The clock shows the screen’s brightness when it changes, like the volume", _s.BrightnessIsland, on =>
+        {
+            _s.BrightnessIsland = on;
+            App.Current_.ForBars(b => b.ApplyBrightness());
+        }));
+        Add(Toggle("BarDock’s volume pop-up", "The volume keys show the change in the clock instead of Windows’ pop-up", _s.VolumeKeys, on =>
+        {
+            _s.VolumeKeys = on;
+            App.Current_.ApplyVolumeKeys();
+        }));
+
         Add(Toggle("Hide the bar with a shortcut", "While hidden, push the mouse against the top edge to peek", _s.BarHideKey, on =>
         {
             _s.BarHideKey = on;

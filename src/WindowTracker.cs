@@ -143,6 +143,54 @@ internal static class WindowTracker
         catch { return null; }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetApplicationUserModelId(IntPtr process, ref uint length, System.Text.StringBuilder? id);
+
+    private static readonly Dictionary<string, string?> ExeAppIds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True for an exe that belongs to a Store (packaged) app: it can't be started from the exe itself.</summary>
+    public static bool IsPackaged(string exe) => exe.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The id a Store app is started by ("family!app", as in shell:AppsFolder\family!app), or null. Asked of the window
+    /// first (Store apps in a frame), then of its process (packaged desktop apps such as Notepad or the new Outlook).
+    /// Remembered per exe, so it can still be told after the app has closed.
+    /// </summary>
+    public static string? AppIdOf(AppWindow w)
+    {
+        if (w.ExePath.Length > 0 && ExeAppIds.TryGetValue(w.ExePath, out var known)) return known;
+        string? id = AumidOf(w.Hwnd);
+        if (id == null || !id.Contains('!'))
+        {
+            id = null;
+            GetWindowThreadProcessId(w.Hwnd, out uint pid);
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h != IntPtr.Zero)
+            {
+                try
+                {
+                    uint len = 512;
+                    var sb = new System.Text.StringBuilder((int)len);
+                    if (GetApplicationUserModelId(h, ref len, sb) == 0 && sb.ToString().Contains('!')) id = sb.ToString();
+                }
+                catch { }
+                finally { CloseHandle(h); }
+            }
+        }
+        if (w.ExePath.Length > 0 && (id != null || !w.AppKey.StartsWith("uwp:"))) ExeAppIds[w.ExePath] = id;
+        return id;
+    }
+
+    /// <summary>What to keep in the dock for an open app: its exe, or for a Store app its id (and the exe's
+    /// name, so its windows are still recognised as this app).</summary>
+    public static PinnedApp? PinFor(AppWindow w, string name)
+    {
+        if (w.ExePath.Length == 0) return null;
+        if (!IsPackaged(w.ExePath)) return new PinnedApp { Name = name, Path = w.ExePath };
+        string? id = AppIdOf(w);
+        return id == null ? null : new PinnedApp { Name = name, Path = @"shell:AppsFolder\" + id, Match = Path.GetFileName(w.ExePath) };
+    }
+
     /// <summary>The exe of a Store app, from its package's manifest.</summary>
     private static string? ExeOfAumid(string? aumid)
     {

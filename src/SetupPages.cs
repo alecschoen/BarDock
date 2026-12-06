@@ -87,6 +87,8 @@ internal sealed partial class SettingsWindow
                 Add(Toggle("Progress bars", "A bar on the icon while an app downloads or copies", _s.DockProgress, on => _s.DockProgress = on));
                 Add(Toggle("Bounce when an app needs you", "It hops 3 times when it asks for attention", _s.DockBounce, on => _s.DockBounce = on));
                 Add(Toggle("Attention dot", "Then an orange dot stays until you open the app", _s.DockAttentionDot, on => _s.DockAttentionDot = on));
+                Add(Toggle("Divider before open apps", "A line between the pinned apps and the open ones that aren’t pinned", _s.DockDivider, on => { _s.DockDivider = on; App.Current_.ForDocks(d => d.PinsChanged()); }));
+                Add(Toggle("Downloads", "The Downloads folder as a stack in the dock", _s.DockDownloads, on => { _s.DockDownloads = on; App.Current_.ForDocks(d => d.PinsChanged()); }));
                 Add(Toggle("Recent apps", "The last 3 apps you closed, after a divider", _s.DockRecent, on => { _s.DockRecent = on; if (!on) _s.RecentApps.Clear(); App.Current_.ForDocks(d => d.PinsChanged()); }));
                 Add(Toggle("Only this desktop’s windows", "With several virtual desktops, only the apps open on the one you’re on", _s.DockThisDesktop, on => { _s.DockThisDesktop = on; App.Current_.ForDocks(d => d.PinsChanged()); }));
                 break;
@@ -105,7 +107,7 @@ internal sealed partial class SettingsWindow
     private int ExtrasOn() => new[]
     {
         _s.Search, _s.ControlCenter, _s.Calendar, _s.Weather, _s.SystemMonitor, _s.Printer3D, _s.ExplorerActions, _s.WindowTabs,
-        _s.BarHideKey, _s.AppMenu, _s.DockBadges, _s.DockProgress, _s.DockBounce, _s.DockAttentionDot, _s.DockRecent,
+        _s.BarHideKey, _s.AppMenu, _s.BrightnessIsland, _s.VolumeKeys, _s.DockBadges, _s.DockProgress, _s.DockBounce, _s.DockAttentionDot, _s.DockRecent,
     }.Count(x => x);
 
     private Border StepPill(int i)

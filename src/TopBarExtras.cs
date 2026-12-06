@@ -31,6 +31,9 @@ internal sealed partial class TopBar
     private string? _explorerFolder;
     private string _tabsKey = "";
     private FrameworkElement? _appRow;
+    private ExplorerButtons? _explorerButtons;
+    private TextBlock? _moreTabs;
+    private string _fitKey = "";
 
     private void InitExtras(int rightIndex)
     {
@@ -77,8 +80,17 @@ internal sealed partial class TopBar
         if (!_s.ExplorerActions) { _explorerTimer.Stop(); _explorerRow.Visibility = Visibility.Collapsed; _explorerHwnd = IntPtr.Zero; }
         else if (_explorerRow.Children.Count == 1)
         {
-            var buttons = ExplorerActions.Buttons(_t, () => _explorerHwnd);
-            _explorerRow.Children.Add(buttons);
+            _explorerButtons = ExplorerActions.Buttons(_t, () => _explorerHwnd, (anchor, items) =>
+            {
+                if (_hwnd == IntPtr.Zero || items.Count == 0) return;
+                var m = new GlassMenu(_t, _s.Blur, 200);
+                foreach (var (label, act) in items) m.Item(label, null, act);
+                var at = anchor.PointToScreen(new Point(0, 0));
+                _menuOpen = true;
+                m.Closed += (_, _) => _menuOpen = false;
+                m.Open((int)at.X, CardTopPx(), above: false, _scale);
+            });
+            _explorerRow.Children.Add(_explorerButtons);
         }
         if (!_s.WindowTabs) { _tabsRow.Children.Clear(); _tabsRow.Visibility = Visibility.Collapsed; _tabsKey = ""; }
         if (!IsLoaded) return; // the first time, Loaded does the rest
@@ -147,6 +159,11 @@ internal sealed partial class TopBar
                 _tabsKey = key;
                 _tabsRow.Children.Clear();
                 if (wins.Count >= 2) foreach (var w in wins.Take(8)) _tabsRow.Children.Add(Tab(w, w.Hwnd == fg.Hwnd));
+                // Tabs that don't fit are counted here; clicking it opens the app's menu, which lists every window.
+                _moreTabs = ExplorerActions.Word("", "More windows", _sub, _fg, 6, _ => ShowAppMenu());
+                _moreTabs.Visibility = Visibility.Collapsed;
+                if (wins.Count >= 2) _tabsRow.Children.Add(_moreTabs);
+                _fitKey = "";
                 _tabsRow.Visibility = wins.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
                 _loop.Kick();
             }
@@ -161,6 +178,62 @@ internal sealed partial class TopBar
         // With tabs showing, the window title after the name would only say the same again.
         if (_tabsRow.Visibility == Visibility.Visible || _explorerRow.Visibility == Visibility.Visible)
             _chevron.Visibility = _appTitle.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Keep the left side clear of the island in the middle: when it needs more than <paramref name="room"/>, it
+    /// gives way a step at a time (shorter names and path, then File Explorer's buttons fold into "•••" and tabs
+    /// into "+N") until it fits. Worked out again only when the room or what's shown changes.
+    /// </summary>
+    private void FitLeft(double room)
+    {
+        int bucket = (int)Math.Max(0, room / 8);
+        string key = bucket + "|" + _crumb.Text + "|" + _explorerRow.Visibility + "|" + _tabsKey + "|" + _appName.Text + "|"
+            + _appTitle.Text + "|" + _appTitle.Visibility + "|" + _extrasLeft.Visibility + "|" + _leftContent.Children.Count;
+        if (key == _fitKey) return;
+        _fitKey = key;
+        room = bucket * 8;
+        var inf = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        var tabs = _tabsRow.Children.OfType<Border>().ToList();
+        int buttons = _explorerButtons?.Buttons.Count ?? 0;
+        for (int level = 0; ; level++)
+        {
+            bool more = Squeeze(level, tabs, buttons);
+            // A child's new MaxWidth only reaches its parents in the next layout pass: mark them all to be measured now.
+            Remeasure(_leftContent);
+            _leftContent.Measure(inf);
+            if (!more || _leftContent.DesiredSize.Width <= room) break;
+        }
+    }
+
+    private static void Remeasure(DependencyObject e)
+    {
+        if (e is UIElement u) u.InvalidateMeasure();
+        for (int i = 0, n = VisualTreeHelper.GetChildrenCount(e); i < n; i++) Remeasure(VisualTreeHelper.GetChild(e, i));
+    }
+
+    /// <summary>Set the left side to give way by <paramref name="level"/> steps (0: not at all). False past the last step.</summary>
+    private bool Squeeze(int level, List<Border> tabs, int buttons)
+    {
+        // First the window title, then the path and the tabs' names get shorter.
+        _appTitle.MaxWidth = level switch { 0 => 340, 1 => 200, 2 => 120, _ => 70 };
+        _crumb.MaxWidth = level switch { <= 1 => 260, 2 => 160, _ => 110 };
+        foreach (var t in tabs) if (t.Child is TextBlock tb) tb.MaxWidth = level switch { <= 1 => 150, 2 => 110, _ => 80 };
+        _appName.MaxWidth = level <= 3 ? 220 : 120;
+        // Then File Explorer's buttons fold away from the end, and the tabs too.
+        int fold = Math.Max(0, level - 3);
+        _explorerButtons?.Show(Math.Max(0, buttons - fold));
+        int tabsShown = Math.Max(1, tabs.Count - fold);
+        for (int i = 0; i < tabs.Count; i++) tabs[i].Visibility = i < tabsShown ? Visibility.Visible : Visibility.Collapsed;
+        if (_moreTabs != null)
+        {
+            _moreTabs.Text = "+" + (tabs.Count - tabsShown);
+            _moreTabs.Visibility = tabsShown < tabs.Count ? Visibility.Visible : Visibility.Collapsed;
+        }
+        // Last, the path itself goes; past that it's as small as it gets.
+        int last = 3 + Math.Max(buttons, tabs.Count - 1) + 1;
+        _crumb.Visibility = level >= last ? Visibility.Collapsed : Visibility.Visible;
+        return level < last;
     }
 
     private void UpdateExplorer()

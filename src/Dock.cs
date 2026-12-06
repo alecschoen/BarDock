@@ -207,7 +207,8 @@ internal sealed class Dock : Window
         _binTimer.Tick += (_, _) => { CheckBin(); CheckNewest(); };
         _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); MaybeShowPreview(); };
         _hub.Changed += OnHubChanged;
-        if (_hub.Signals != null) _hub.Signals.Changed += _ => { if (!_signalsDue) { _signalsDue = true; Dispatcher.BeginInvoke(new Action(UpdateSignals), DispatcherPriority.Background); } };
+        _signals = _hub.Signals;
+        if (_signals != null) _signals.Changed += OnSignal;
         SourceInitialized += OnSourceInitialized;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Reposition));
         Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _binTimer.Start(); CheckBin(); CheckNewest(); _slide.Snap(); _loop.Kick(); };
@@ -232,7 +233,10 @@ internal sealed class Dock : Window
     public void Reposition()
     {
         if (_hwnd == IntPtr.Zero) return;
-        var mon = Mon().rcMonitor;
+        var info = Mon();
+        var mon = info.rcMonitor;
+        // With the Windows taskbar showing, sit on top of it rather than over it.
+        if (!_s.HideTaskbar && info.rcWork.Bottom < mon.Bottom && info.rcWork.Bottom > mon.Top + mon.Height / 2) mon.Bottom = info.rcWork.Bottom;
         SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left + mon.Width / 2 - 50, mon.Bottom - 100, 100, 100, SWP_NOACTIVATE);
         _scale = GetDpiForWindow(_hwnd) / 96.0;
         if (_scale <= 0) _scale = 1;
@@ -310,6 +314,14 @@ internal sealed class Dock : Window
         for (int pi = 0; pi < pins.Count; pi++)
         {
             var p = pins[pi];
+            if (p.Stack)
+            {
+                // A stack moved in among the pinned apps.
+                bool dl = p.Path == PinnedApp.DownloadsPath;
+                if (dl ? !_s.DockDownloads : !_s.Stacks.Any(x => SamePath(x.Path, p.Path))) continue;
+                list.Add((Kind.Stack, StackKey(p.Path), dl ? "Downloads" : Launcher.FolderName(p.Path), p, dl ? Launcher.Downloads : p.Path, new()));
+                continue;
+            }
             var wins = windows.Where(w => Launcher.Matches(p, w)).ToList();
             foreach (var w in wins) claimed.Add(w);
             list.Add((Kind.App, pinKeys[pi], p.Name, p, Launcher.Target(p.Path), wins));
@@ -323,7 +335,8 @@ internal sealed class Dock : Window
             foreach (var k in _runningOrder)
             {
                 var wins = groups[k];
-                if (!sep) { list.Add((Kind.Separator, "sep1", "", null, null, new())); sep = true; }
+                if (!sep && _s.DockDivider) list.Add((Kind.Separator, "sep1", "", null, null, new()));
+                sep = true;
                 list.Add((Kind.App, "run:" + k, WindowTracker.DisplayName(wins[0]), null, wins[0].ExePath, wins));
             }
         }
@@ -331,19 +344,21 @@ internal sealed class Dock : Window
         {
             // All desktops' windows: switching desktops doesn't close anything.
             TrackRecent(_hub.Windows, claimed);
-            var open = _hub.Windows.Select(w => w.ExePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var pinned = pins.Select(p => Launcher.Target(p.Path) ?? p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             bool sep = false;
-            foreach (var r in _s.RecentApps.Where(r => !open.Contains(r.Path) && !pinned.Contains(r.Path)).Take(3))
+            foreach (var r in _s.RecentApps.Where(r => !IsOpen(r, _hub.Windows) && !pinned.Contains(r.Path)).Take(3))
             {
                 if (!sep) { list.Add((Kind.Separator, "sep3", "", null, null, new())); sep = true; }
                 list.Add((Kind.App, "recent:" + r.Path.ToLowerInvariant(), r.Name, null, r.Path, new()));
             }
         }
         list.Add((Kind.Separator, "sep2", "", null, null, new()));
-        list.Add((Kind.Stack, "downloads", "Downloads", null, Launcher.Downloads, new()));
+        // The stacks that aren't among the pinned apps: Downloads first, then the others.
+        if (_s.DockDownloads && !pins.Any(p => p.Stack && p.Path == PinnedApp.DownloadsPath))
+            list.Add((Kind.Stack, "downloads", "Downloads", null, Launcher.Downloads, new()));
         foreach (var st in _s.Stacks)
-            list.Add((Kind.Stack, "stack:" + st.Path.ToLowerInvariant(), Launcher.FolderName(st.Path), null, st.Path, new()));
+            if (!pins.Any(p => p.Stack && SamePath(p.Path, st.Path)))
+                list.Add((Kind.Stack, StackKey(st.Path), Launcher.FolderName(st.Path), null, st.Path, new()));
         list.Add((Kind.Trash, "trash", "Recycle Bin", null, null, new()));
 
         string key = string.Join("\n", list.Select(i => i.key));
@@ -358,6 +373,7 @@ internal sealed class Dock : Window
                 var it = old.TryGetValue(d.key, out var o) ? o
                     : d.kind == Kind.Stack ? NewItem(d.kind, d.key, d.name, null, null, folder: d.exe)
                     : NewItem(d.kind, d.key, d.name, d.pin, d.exe);
+                if (it.Kind == Kind.Stack) it.Pin = d.pin; // among the pinned apps, or not
                 _items.Add(it);
                 _root.Children.Add(it.Tile);
                 _root.Children.Add(it.Dot);
@@ -390,25 +406,34 @@ internal sealed class Dock : Window
         }
     }
 
-    private Dictionary<string, (string name, string exe)>? _lastOpen;
+    private static bool SamePath(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A stack's item key, the same wherever it sits in the dock (so it slides instead of being rebuilt).</summary>
+    private static string StackKey(string path) => path == PinnedApp.DownloadsPath ? "downloads" : "stack:" + path.ToLowerInvariant();
+
+    private Dictionary<string, PinnedApp>? _lastOpen;
 
     /// <summary>Notice apps that were open (and not pinned) and now aren't: they go to the front of the recent list.</summary>
     private void TrackRecent(List<AppWindow> windows, HashSet<AppWindow> claimed)
     {
-        var now = new Dictionary<string, (string name, string exe)>();
+        var now = new Dictionary<string, PinnedApp>();
         foreach (var w in windows)
-            if (!claimed.Contains(w) && !now.ContainsKey(w.AppKey)) now[w.AppKey] = (WindowTracker.DisplayName(w), w.ExePath);
+        {
+            if (claimed.Contains(w) || now.ContainsKey(w.AppKey) || w.ExePath.Length == 0) continue;
+            // How to start it again: its exe, or a Store app's id (asked while it's still open).
+            if (_lastOpen != null && _lastOpen.TryGetValue(w.AppKey, out var known)) { now[w.AppKey] = known; continue; }
+            if (WindowTracker.PinFor(w, WindowTracker.DisplayName(w)) is PinnedApp p) now[w.AppKey] = p;
+        }
         // Only one dock keeps the list, or each screen's dock would add the same app again.
         if (_lastOpen != null && ReferenceEquals(App.Current_.DockWindow, this))
         {
             bool changed = false;
-            foreach (var (key, (name, exe)) in _lastOpen)
+            foreach (var (key, app) in _lastOpen)
             {
-                if (now.ContainsKey(key) || string.IsNullOrEmpty(exe) || !File.Exists(exe)) continue;
-                // Store apps can't be started from their exe; they'd need their app id.
-                if (exe.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase)) continue;
-                _s.RecentApps.RemoveAll(r => string.Equals(r.Path, exe, StringComparison.OrdinalIgnoreCase));
-                _s.RecentApps.Insert(0, new PinnedApp { Name = name, Path = exe });
+                if (now.ContainsKey(key)) continue;
+                if (app.Match == null && !File.Exists(app.Path)) continue;
+                _s.RecentApps.RemoveAll(r => SameApp(r, app));
+                _s.RecentApps.Insert(0, app);
                 changed = true;
             }
             if (changed)
@@ -419,6 +444,13 @@ internal sealed class Dock : Window
         }
         _lastOpen = now;
     }
+
+    private static bool SameApp(PinnedApp a, PinnedApp b) => string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether one of these windows belongs to the recent app (by exe, or a Store app's exe name).</summary>
+    private static bool IsOpen(PinnedApp r, List<AppWindow> windows) => r.Match != null
+        ? windows.Any(w => System.IO.Path.GetFileName(w.ExePath).Equals(r.Match, StringComparison.OrdinalIgnoreCase))
+        : windows.Any(w => string.Equals(w.ExePath, r.Path, StringComparison.OrdinalIgnoreCase));
 
     private bool _signalsDue;
 
@@ -551,7 +583,7 @@ internal sealed class Dock : Window
         it.Tile.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
-            if (it.Kind != Kind.App) return;
+            if (it.Kind is not (Kind.App or Kind.Stack)) return;
             _press = it;
             _pressPt = e.GetPosition(_root);
             it.Tile.CaptureMouse();
@@ -567,7 +599,7 @@ internal sealed class Dock : Window
         {
             e.Handled = true;
             bool dragged = _drag == it;
-            bool pressed = _press == it || it.Kind != Kind.App;
+            bool pressed = _press == it || it.Kind is not (Kind.App or Kind.Stack);
             _press = null;
             if (it.Tile.IsMouseCaptured) it.Tile.ReleaseMouseCapture();
             if (dragged) EndDrag();
@@ -615,41 +647,59 @@ internal sealed class Dock : Window
         _loop.Kick();
     }
 
+    private bool _dragToPins;   // where the dragged icon is now: among the pinned apps, or back in its own part of the dock
+
     /// <summary>
-    /// Move the dragged icon to the slot under the mouse. Pinned apps stay among the pinned ones;
-    /// an open app can go among the open apps or into the pinned ones (dropping it there pins it).
+    /// Move the dragged icon to the slot under the mouse. Everything can go among the pinned apps (dropping an
+    /// app there pins it, a stack moves there). Besides that, an open app can go among the open apps, and a stack
+    /// back among the stacks on the right. Pinned apps stay among the pinned ones.
     /// </summary>
     private void DragTo()
     {
         var d = _drag!;
-        int firstSep = _items.FindIndex(i => i.Kind == Kind.Separator);
-        bool hasRunZone = _items.Any(i => i.Key == "sep1");
-        bool canRun = d.Pin == null && hasRunZone;
-        var pinC = new List<Item>();
-        var runC = new List<Item>();
-        bool afterSep1 = false;
-        foreach (var i in _items)
-        {
-            if (i.Key == "sep1") { afterSep1 = true; continue; }
-            if (i.Key == "sep2") break;
-            if (i == d || i.Kind != Kind.App) continue;
-            (afterSep1 ? runC : pinC).Add(i);
-        }
-        var cands = canRun ? pinC.Concat(runC).ToList() : pinC;
-        int count = cands.Count(i => i.X + i.Size / 2 < _dragX);
+        bool IsPin(Item i) => i.Pin != null && i.Kind is Kind.App or Kind.Stack;
+        var pinC = _items.Where(i => i != d && IsPin(i)).ToList();
+        // The dragged icon's own part of the dock, if it may go back there.
+        List<Item>? home = d.Kind == Kind.Stack ? _items.Where(i => i != d && i.Kind == Kind.Stack && i.Pin == null).ToList()
+            : d.Key.StartsWith("run:") ? _items.Where(i => i != d && i.Key.StartsWith("run:")).ToList()
+            : d.Key.StartsWith("recent:") ? _items.Where(i => i != d && i.Key.StartsWith("recent:")).ToList()
+            : null;
+        int count = pinC.Concat(home ?? new()).Count(i => i.X + i.Size / 2 < _dragX);
+        var lastPin = pinC.LastOrDefault();
+        double pinsEnd = lastPin != null ? lastPin.X + lastPin.Size : _items.FirstOrDefault()?.X ?? 0;
 
         _items.Remove(d);
         int at;
-        if (count < pinC.Count) at = _items.IndexOf(pinC[count]);
-        else if (count == pinC.Count && (!canRun || _dragX < (_items.FirstOrDefault(i => i.Key == "sep1")?.X ?? double.MaxValue)))
-            at = _items.FindIndex(i => i.Kind == Kind.Separator);
+        if (count < pinC.Count) { at = _items.IndexOf(pinC[count]); _dragToPins = true; }
         else
         {
+            // Past the last pinned app: still among them, or already in its own part?
+            double boundary = home == null ? double.MaxValue
+                : d.Kind == Kind.Stack ? _items.FirstOrDefault(i => i.Key == "sep2") is Item s2 ? s2.X + s2.Size / 2 : double.MaxValue
+                : _items.FirstOrDefault(i => i.Key is "sep1" or "sep3" && i.X > pinsEnd) is Item sp ? sp.X + sp.Size / 2
+                : home.Count > 0 ? (pinsEnd + home[0].X) / 2
+                : pinsEnd + S;
             int k = count - pinC.Count;
-            at = k < runC.Count ? _items.IndexOf(runC[k]) : _items.FindIndex(i => i.Key == "sep2");
+            if (home == null || (k == 0 && _dragX < boundary))
+            {
+                at = lastPin != null ? _items.IndexOf(lastPin) + 1 : 0;
+                _dragToPins = true;
+            }
+            else
+            {
+                _dragToPins = false;
+                if (k < home.Count) at = _items.IndexOf(home[k]);
+                else if (home.Count > 0) at = _items.IndexOf(home[^1]) + 1;
+                else
+                {
+                    // Its part is empty apart from itself: just after the divider that starts it.
+                    string sepKey = d.Kind == Kind.Stack ? "sep2" : d.Key.StartsWith("recent:") ? "sep3" : "sep1";
+                    int si = _items.FindIndex(i => i.Key == sepKey);
+                    at = si >= 0 ? si + 1 : lastPin != null ? _items.IndexOf(lastPin) + 1 : 0;
+                }
+            }
         }
-        if (at < 0) at = Math.Max(0, firstSep);
-        _items.Insert(at, d);
+        _items.Insert(Math.Clamp(at, 0, _items.Count), d);
     }
 
     private void EndDrag()
@@ -661,22 +711,45 @@ internal sealed class Dock : Window
         d.DrawX.Value = _dragX - d.Size / 2;   // fly from the mouse into its slot
         _slideUntil = DateTime.Now.AddMilliseconds(450);
 
-        // Save the new order: pins (an open app dropped among them becomes a pin), then the open apps.
-        int sep = _items.FindIndex(i => i.Kind == Kind.Separator);
-        var pins = new List<PinnedApp>();
-        foreach (var i in _items.Take(sep).Where(i => i.Kind == Kind.App))
+        // Save the new order: the pins (an app dropped among them becomes a pin, a stack moves there), then the
+        // open apps, then the stacks on the right.
+        if (d.Kind == Kind.Stack && !_dragToPins) d.Pin = null;
+        var pinned = new List<(Item item, PinnedApp pin)>();
+        foreach (var i in _items)
         {
-            if (i.Pin == null)
+            bool inPins = i == d ? _dragToPins : i.Pin != null;
+            if (!inPins) continue;
+            if (i.Kind == Kind.Stack)
             {
-                if (string.IsNullOrEmpty(i.ExePath)) continue;
-                i.Pin = new PinnedApp { Name = i.Name, Path = i.ExePath };
+                i.Pin ??= new PinnedApp
+                {
+                    Name = i.Name, Stack = true,
+                    Path = i.Key == "downloads" ? PinnedApp.DownloadsPath : StackOf(i)?.Path ?? i.Folder ?? "",
+                };
+                pinned.Add((i, i.Pin));
             }
-            pins.Add(i.Pin);
+            else if (i.Kind == Kind.App)
+            {
+                if (i.Pin == null)
+                {
+                    if (NewPin(i) is not PinnedApp np) continue;
+                    i.Pin = np;
+                }
+                pinned.Add((i, i.Pin));
+            }
         }
+        var pins = pinned.Select(x => x.pin).ToList();
         var keys = PinKeys(pins);
-        int n = 0;
-        foreach (var i in _items.Take(sep).Where(i => i.Kind == Kind.App && i.Pin != null)) i.Key = keys[n++];
+        for (int n = 0; n < pinned.Count; n++)
+            if (pinned[n].item.Kind == Kind.App) pinned[n].item.Key = keys[n];
         _s.Pinned = pins;
+        // The stacks on the right, in their new order (the ones among the pins keep their place in the list).
+        var right = _items.Where(i => i.Kind == Kind.Stack && i.Pin == null).Select(StackOf).OfType<StackFolder>().ToList();
+        if (right.Count > 0)
+        {
+            var rest = _s.Stacks.Where(x => !right.Contains(x)).ToList();
+            _s.Stacks = right.Concat(rest).ToList();
+        }
         _s.Save();
         SyncOthers();
         var run = _items.Where(i => i.Key.StartsWith("run:")).Select(i => i.Key[4..]).ToList();
@@ -686,7 +759,17 @@ internal sealed class Dock : Window
 
         _itemsKey = "";
         OnHubChanged();
+        CheckNewest();
         _loop.Kick();
+    }
+
+    /// <summary>What to keep in the dock for an app that isn't pinned yet (a Store app by its id, not its exe).</summary>
+    private PinnedApp? NewPin(Item it)
+    {
+        if (it.Key.StartsWith("recent:") && _s.RecentApps.FirstOrDefault(r => string.Equals(r.Path, it.ExePath, StringComparison.OrdinalIgnoreCase)) is PinnedApp r)
+            return new PinnedApp { Name = r.Name, Path = r.Path, Match = r.Match };
+        if (it.Windows.Count > 0) return WindowTracker.PinFor(it.Windows[0], it.Name);
+        return string.IsNullOrEmpty(it.ExePath) ? null : new PinnedApp { Name = it.Name, Path = it.ExePath };
     }
 
     private void Click(Item it)
@@ -727,6 +810,8 @@ internal sealed class Dock : Window
 
     private StackView? _view;
     private Item? _viewStack;
+    private Item? _lidStack;            // the stack whose folder is open (or closing) for its Grid or List panel
+    private double _lidU;               // how open that folder is, 0 to 1
     private DateTime _viewClosedAt = DateTime.MinValue;
 
     private StackFolder? StackOf(Item it) => _s.Stacks.FirstOrDefault(x => "stack:" + x.Path.ToLowerInvariant() == it.Key);
@@ -800,6 +885,12 @@ internal sealed class Dock : Window
         var v = new StackView(_t, _s.Blur, folder, SortOf(it), grid: view == "grid");
         _view = v;
         _viewStack = it;
+        if (_lidStack != it)
+        {
+            if (_lidStack?.FolderIcon != null && _lidStack != _fanStack) _lidStack.FolderIcon.Open = 0;
+            _lidStack = it;
+            _lidU = 0;
+        }
         _menuOpen = true;
         _menuItem = it;
         v.Menu.Closed += (_, _) =>
@@ -852,12 +943,11 @@ internal sealed class Dock : Window
             if (it.Pin != null || it.ExePath is { Length: > 0 })
             {
                 var pin = it.Pin;
-                string? path = it.ExePath;
                 m.Toggle("Keep in Dock", MenuIcons.Pin, pin != null, on =>
                 {
                     if (!on && pin != null) _s.Pinned.Remove(pin);
                     else if (on && pin != null && !_s.Pinned.Contains(pin)) _s.Pinned.Add(pin);
-                    else if (on && pin == null && path != null) { pin = new PinnedApp { Name = it.Name, Path = path }; _s.Pinned.Add(pin); }
+                    else if (on && pin == null && NewPin(it) is PinnedApp np) { pin = np; _s.Pinned.Add(pin); }
                     _s.Save();
                     _itemsKey = "";
                     OnHubChanged();
@@ -923,11 +1013,18 @@ internal sealed class Dock : Window
                     else if (st != null) st.Sort = key;
                     _s.Save();
                 });
-            if (st != null)
+            if (st != null || downloads)
             {
                 m.Separator();
-                m.Item("Remove from Dock", MenuIcons.Close, () => { _s.Stacks.Remove(st); _s.Save(); PinsChanged(); SyncOthers(); },
-                    note: "The folder itself stays where it is");
+                m.Item("Remove from Dock", MenuIcons.Close, () =>
+                {
+                    if (downloads) _s.DockDownloads = false;
+                    else _s.Stacks.Remove(st!);
+                    _s.Pinned.RemoveAll(p => p.Stack && (downloads ? p.Path == PinnedApp.DownloadsPath : SamePath(p.Path, st!.Path)));
+                    _s.Save();
+                    PinsChanged();
+                    SyncOthers();
+                }, note: downloads ? "Settings \u2192 Dock brings it back" : "The folder itself stays where it is");
             }
         }
         else if (it.Kind == Kind.Trash)
@@ -1230,9 +1327,17 @@ internal sealed class Dock : Window
         if (files.All(f => string.Equals(f.TrimEnd('\\'), dl, StringComparison.OrdinalIgnoreCase)
                         || _s.Stacks.Any(x => string.Equals(x.Path.TrimEnd('\\'), f.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))))
             return -1;
-        // After Downloads, between the added stacks, by where the mouse is.
-        return _items.Count(i => i.Kind == Kind.Stack && i.Key != "downloads" && i.X + i.Size / 2 < p.X);
+        // Between the stacks on the right, by where the mouse is (but after Downloads, which stays first there).
+        // Returns the index in the dock's items that the gap opens before.
+        var right = _items.Where(i => i.Kind == Kind.Stack && i.Pin == null).ToList();
+        int c = right.Count(i => i.X + i.Size / 2 < p.X);
+        if (right.Count > 0 && right[0].Key == "downloads") c = Math.Max(c, 1);
+        return c < right.Count ? _items.IndexOf(right[c]) : right.Count > 0 ? _items.IndexOf(right[^1]) + 1 : _items.IndexOf(sep) + 1;
     }
+
+    /// <summary>Where in the stacks list a folder dropped at that gap goes.</summary>
+    private int StackListIndex(int gapAt) =>
+        gapAt < _items.Count && StackOf(_items[gapAt]) is StackFolder st ? _s.Stacks.IndexOf(st) : _s.Stacks.Count;
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
@@ -1264,6 +1369,7 @@ internal sealed class Dock : Window
         if (at >= 0 && files != null)
         {
             // Keep the folders in the dock as stacks, where the gap opened.
+            int stackAt = StackListIndex(at);
             string dl = Launcher.Downloads.TrimEnd('\\');
             foreach (var f in files)
             {
@@ -1271,7 +1377,7 @@ internal sealed class Dock : Window
                 if (path.Length == 2 && path[1] == ':') path += "\\"; // a drive's root
                 if (string.Equals(path, dl, StringComparison.OrdinalIgnoreCase)
                     || _s.Stacks.Any(x => string.Equals(x.Path.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) continue;
-                _s.Stacks.Insert(Math.Min(at++, _s.Stacks.Count), new StackFolder { Path = path });
+                _s.Stacks.Insert(Math.Min(stackAt++, _s.Stacks.Count), new StackFolder { Path = path });
             }
             _s.Save();
             _dropGap.Target = 0; _dropGap.Snap(); // the new stack takes the gap's place
@@ -1399,6 +1505,15 @@ internal sealed class Dock : Window
             moving = true;
         }
         if (_fanStack?.FolderIcon != null) _fanStack.FolderIcon.Open = _fanU;
+        // A Grid or List panel opens its stack's folder the same way the fan does.
+        bool lidOpen = _view != null && _lidStack != null && _lidStack == _viewStack;
+        if (lidOpen ? _lidU < 1 : _lidU > 0)
+        {
+            _lidU = Math.Clamp(_lidU + (lidOpen ? dt / FanOpenSec : -dt / FanCloseSec), 0, 1);
+            moving = true;
+        }
+        if (_lidStack?.FolderIcon != null && _lidStack != _fanStack) _lidStack.FolderIcon.Open = _lidU;
+        if (!lidOpen && _lidU <= 0) _lidStack = null;
         double WinH = _winH;
 
         double winW = _winW;
@@ -1475,8 +1590,7 @@ internal sealed class Dock : Window
         int gapBefore = -1;
         if (_dropGap.Value > 0.01)
         {
-            int dl = _items.FindIndex(i => i.Key == "downloads");
-            if (_dropStackAt >= 0) _lastGapAt = dl + 1 + _dropStackAt;
+            if (_dropStackAt >= 0) _lastGapAt = _dropStackAt;
             gapBefore = Math.Min(_lastGapAt, _items.Count - 1);
         }
 
@@ -1542,7 +1656,7 @@ internal sealed class Dock : Window
             double drawn = size * it.Spring;
             Canvas.SetLeft(it.Tile, drawX - (drawn - size) / 2); Canvas.SetTop(it.Tile, panelBottom - Pad - drawn - bounce - lift - it.Rise.Value);
             it.Tile.Width = drawn; it.Tile.Height = drawn;
-            it.Tile.Opacity = it == _drag ? 0.9 : it.Key.StartsWith("recent:") ? 0.62 : 1;
+            it.Tile.Opacity = it == _drag ? 0.9 : 1;
             Canvas.SetLeft(it.Dot, drawX + size / 2 - 2); Canvas.SetTop(it.Dot, panelBottom - 5);
             if (it.Deco != null)
             {
@@ -1635,8 +1749,22 @@ internal sealed class Dock : Window
         return moving;
     }
 
+    private TaskSignals? _signals;
+
+    private void OnSignal(IntPtr _)
+    {
+        if (_signalsDue) return;
+        _signalsDue = true;
+        Dispatcher.BeginInvoke(new Action(UpdateSignals), DispatcherPriority.Background);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        // Let go of everything shared, so a dock that's closed (a screen unplugged, the look changed) stops for good.
+        _hub.Changed -= OnHubChanged;
+        if (_signals != null) _signals.Changed -= OnSignal;
+        _cursor.Stop(); _previewTimer.Stop();
+        CloseView();
         HidePreview();
         _binTimer.Stop();
         _fanHook?.Dispose();

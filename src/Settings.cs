@@ -14,6 +14,11 @@ internal sealed class PinnedApp
     public string? Args { get; set; }
     /// <summary>Optional exe file name that running windows of this app have, e.g. SystemSettings.exe.</summary>
     public string? Match { get; set; }
+    /// <summary>A stack placed among the pinned apps: <see cref="Path"/> is its folder, or "downloads:" for Downloads.
+    /// Its view, order and icon stay in <see cref="Settings.Stacks"/> (or the Downloads settings).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Stack { get; set; }
+
+    public const string DownloadsPath = "downloads:";
 }
 
 /// <summary>A folder kept in the dock next to Downloads; clicking it fans out its newest files.</summary>
@@ -43,6 +48,14 @@ internal sealed class Settings
     /// <summary>How icons answer the mouse when magnify is off: wave | lift | springy.</summary>
     public string DockMotion { get; set; } = "wave";
     public bool DockShowRunning { get; set; } = true;
+    /// <summary>The clock island shows the brightness when it changes, like it does the volume.</summary>
+    public bool BrightnessIsland { get; set; } = false;
+    /// <summary>BarDock answers the keyboard's volume keys itself, so Windows' own volume pop-up stays away.</summary>
+    public bool VolumeKeys { get; set; } = false;
+    /// <summary>A divider between the pinned apps and the open ones that aren't pinned.</summary>
+    public bool DockDivider { get; set; } = false;
+    /// <summary>Keep the Downloads stack in the dock.</summary>
+    public bool DockDownloads { get; set; } = true;
     public bool DockPreviews { get; set; } = true;
     /// <summary>Only the windows on the virtual desktop you're on count as open in the dock.</summary>
     public bool DockThisDesktop { get; set; } = false;
@@ -103,7 +116,7 @@ internal sealed class Settings
     public bool AppMenu { get; set; } = false;
     /// <summary>A shortcut hides the bar; push the mouse to the top edge to peek at it.</summary>
     public bool BarHideKey { get; set; } = false;
-    public string BarHideShortcut { get; set; } = "Win+Ctrl+T";
+    public string BarHideShortcut { get; set; } = "Win+Ctrl+B";
     /// <summary>The bar is hidden right now (kept across restarts).</summary>
     public bool BarHidden { get; set; } = false;
     /// <summary>BarDock's own search for apps, files, settings and sums.</summary>
@@ -176,7 +189,12 @@ internal sealed class Settings
             if (File.Exists(FilePath))
             {
                 var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json);
-                if (s != null) return s;
+                if (s != null)
+                {
+                    // The first default, Win+Ctrl+T, is taken on some PCs (PowerToys' Always on top uses it): move it.
+                    if (s.BarHideShortcut == "Win+Ctrl+T") s.BarHideShortcut = "Win+Ctrl+B";
+                    return s;
+                }
             }
         }
         catch (Exception ex)

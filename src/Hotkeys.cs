@@ -9,7 +9,7 @@ using System.Windows.Media;
 
 namespace BarDock;
 
-/// <summary>Shortcuts that work from any app ("Win+Ctrl+T"), registered with Windows on the bar's window.</summary>
+/// <summary>Shortcuts that work from any app ("Win+Ctrl+B"), registered with Windows on the bar's window.</summary>
 internal static class Hotkeys
 {
     public const int WM_HOTKEY = 0x0312;
@@ -18,7 +18,7 @@ internal static class Hotkeys
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
-    /// <summary>Read "Win+Ctrl+T" into Windows' modifier flags and key code.</summary>
+    /// <summary>Read "Win+Ctrl+B" into Windows' modifier flags and key code.</summary>
     public static bool TryParse(string? text, out uint mods, out uint vk)
     {
         mods = 0; vk = 0;

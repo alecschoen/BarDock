@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -323,15 +324,15 @@ internal static class ExplorerActions
     // ───────────────────────── the bar's buttons ─────────────────────────
 
     /// <summary>
-    /// The row of buttons for the bar: New folder, Copy path, Terminal here, Show/Hide hidden. Each acts on the
-    /// folder of the window <paramref name="currentHwnd"/> gives when it's clicked.
+    /// The row of buttons for the bar: New folder, Copy path, Terminal here, Show/Hide hidden, as plain words. Each
+    /// acts on the folder of the window <paramref name="currentHwnd"/> gives when it's clicked. When the bar is short
+    /// of room the last ones fold into "•••", which hands them to <paramref name="more"/> to show as a menu.
     /// </summary>
-    public static FrameworkElement Buttons(Theme t, Func<IntPtr> currentHwnd)
+    public static ExplorerButtons Buttons(Theme t, Func<IntPtr> currentHwnd, Action<FrameworkElement, List<(string Label, Action Act)>> more)
     {
-        var fg = Theme.Brush(t.Fg);
-        var bg = Theme.Brush(Theme.WithAlpha(t.Fg, 0.12));
-        var hover = Theme.Brush(Theme.WithAlpha(t.Fg, 0.22));
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var fg = Theme.Brush(Theme.WithAlpha(t.Fg, 0.78));
+        var hover = Theme.Brush(t.Fg);
+        var row = new ExplorerButtons();
 
         IntPtr Hwnd()
         {
@@ -340,16 +341,17 @@ internal static class ExplorerActions
 
         string? Folder(IntPtr h) => h == IntPtr.Zero ? null : CurrentFolder(h);
 
-        TextBlock? copyText = null;
         DispatcherTimer? copied = null;
+        TextBlock? copyText = null;
+        void Restore(object? s, EventArgs e) { copied?.Stop(); if (copyText != null) copyText.Text = "Copy path"; }
 
-        row.Children.Add(Button("New folder", "Make a new folder here", fg, bg, hover, 0, _ =>
+        row.Add(() => "New folder", "Make a new folder here", fg, hover, _ =>
         {
             var h = Hwnd();
             var f = Folder(h);
             if (f != null) NewFolder(h, f);
-        }));
-        row.Children.Add(Button("Copy path", "Copy the path of the selected items, or of this folder", fg, bg, hover, 4, tb =>
+        });
+        row.Add(() => "Copy path", "Copy the path of the selected items, or of this folder", fg, hover, tb =>
         {
             copyText = tb;
             var h = Hwnd();
@@ -362,50 +364,54 @@ internal static class ExplorerActions
             copied.Tick -= Restore;
             copied.Tick += Restore;
             copied.Start();
-        }));
-        void Restore(object? s, EventArgs e) { copied?.Stop(); if (copyText != null) copyText.Text = "Copy path"; }
-
-        row.Children.Add(Button("Terminal here", "Open a terminal in this folder", fg, bg, hover, 4, _ =>
+        });
+        row.Add(() => "Terminal here", "Open a terminal in this folder", fg, hover, _ =>
         {
             var f = Folder(Hwnd());
             if (f != null) TerminalHere(f);
-        }));
-
-        var hiddenBtn = Button(HiddenLabel(), "Show or hide hidden files in File Explorer", fg, bg, hover, 4, tb =>
+        });
+        var hidden = row.Add(HiddenLabel, "Show or hide hidden files in File Explorer", fg, hover, tb =>
         {
             ToggleHidden();
             tb.Text = HiddenLabel();
         });
-        row.Children.Add(hiddenBtn);
         // The setting can change in Explorer too: catch up whenever the buttons show up again.
-        row.IsVisibleChanged += (_, _) => { if (row.IsVisible && hiddenBtn.Child is TextBlock tb) tb.Text = HiddenLabel(); };
-        hiddenBtn.MouseEnter += (_, _) => { if (hiddenBtn.Child is TextBlock tb) tb.Text = HiddenLabel(); };
+        row.IsVisibleChanged += (_, _) => { if (row.IsVisible) hidden.Text = HiddenLabel(); };
+        hidden.MouseEnter += (_, _) => hidden.Text = HiddenLabel();
+
+        row.More = Word("•••", "More", fg, hover, 14, tb =>
+            more(tb, row.Buttons.Where(x => x.Word.Visibility != Visibility.Visible)
+                .Select(x => (x.Label(), (Action)(() => x.Click(x.Word)))).ToList()));
+        row.More.Visibility = Visibility.Collapsed;
+        row.Children.Add(row.More);
         return row;
     }
 
     private static string HiddenLabel() => HiddenShown ? "Hide hidden" : "Show hidden";
 
-    private static Border Button(string text, string tip, Brush fg, Brush bg, Brush hover, double gap, Action<TextBlock> click)
+    /// <summary>A word that does something when clicked: no box around it, it just brightens under the mouse.</summary>
+    internal static TextBlock Word(string text, string tip, Brush fg, Brush hover, double gap, Action<TextBlock> click)
     {
-        var tb = Ui.Text(text, fg, 12);
+        var tb = Ui.Text(text, fg, 12.5);
         tb.TextTrimming = TextTrimming.None;
         tb.TextAlignment = TextAlignment.Center;
-        var b = new Border
-        {
-            Child = tb, CornerRadius = new CornerRadius(8), Background = bg, Padding = new Thickness(9, 3, 9, 3),
-            Margin = new Thickness(gap, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Arrow,
-            ToolTip = tip,
-        };
-        Ui.AutomationName(b, text);
-        b.MouseEnter += (_, _) => b.Background = hover;
-        b.MouseLeave += (_, _) => b.Background = bg;
-        b.MouseLeftButtonDown += (_, e) => e.Handled = true;
-        b.MouseLeftButtonUp += (_, e) =>
+        tb.VerticalAlignment = VerticalAlignment.Center;
+        // A little padding all round (through an invisible background) so the word is easy to hit.
+        tb.Padding = new Thickness(3, 4, 3, 4);
+        tb.Background = Brushes.Transparent;
+        tb.Margin = new Thickness(gap, 0, 0, 0);
+        tb.Cursor = Cursors.Arrow;
+        tb.ToolTip = tip;
+        Ui.AutomationName(tb, text);
+        tb.MouseEnter += (_, _) => tb.Foreground = hover;
+        tb.MouseLeave += (_, _) => tb.Foreground = fg;
+        tb.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        tb.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
             try { click(tb); } catch (Exception ex) { Log.Write("explorer actions: " + ex.Message); }
         };
-        return b;
+        return tb;
     }
 
     // ───────────────────────── Windows ─────────────────────────
@@ -471,3 +477,33 @@ internal static class ExplorerActions
         [PreserveSig] int SelectItem(IntPtr pidlItem, uint flags);
     }
 }
+
+/// <summary>File Explorer's buttons in the bar. <see cref="Show"/> says how many fit; the rest wait under "•••".</summary>
+internal sealed class ExplorerButtons : StackPanel
+{
+    public readonly List<(TextBlock Word, Func<string> Label, Action<TextBlock> Click)> Buttons = new();
+    public TextBlock More = null!;
+
+    public ExplorerButtons()
+    {
+        Orientation = Orientation.Horizontal;
+        VerticalAlignment = VerticalAlignment.Center;
+    }
+
+    public TextBlock Add(Func<string> label, string tip, Brush fg, Brush hover, Action<TextBlock> click)
+    {
+        var w = ExplorerActions.Word(label(), tip, fg, hover, Buttons.Count == 0 ? 0 : 12, click);
+        Buttons.Add((w, label, click));
+        Children.Add(w);
+        return w;
+    }
+
+    /// <summary>Show the first <paramref name="n"/> buttons and put the others under "•••".</summary>
+    public void Show(int n)
+    {
+        for (int i = 0; i < Buttons.Count; i++) Buttons[i].Word.Visibility = i < n ? Visibility.Visible : Visibility.Collapsed;
+        More.Visibility = n < Buttons.Count ? Visibility.Visible : Visibility.Collapsed;
+        More.Margin = new Thickness(n == 0 ? 0 : 12, 0, 0, 0);
+    }
+}
+

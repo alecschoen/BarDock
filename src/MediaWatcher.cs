@@ -26,6 +26,9 @@ internal sealed class MediaWatcher
     public ImageSource? Cover { get; private set; }
     public TimeSpan Position { get; private set; }
     public TimeSpan Duration { get; private set; }
+    /// <summary>The playing app lets others move its position (most players and browsers do).</summary>
+    public bool CanSeek { get; private set; }
+    private TimeSpan _start;
     private DateTimeOffset _positionAt;
     private int _coverGen;
 
@@ -94,8 +97,9 @@ internal sealed class MediaWatcher
         {
             var info = _session?.GetPlaybackInfo();
             IsPlaying = info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            CanSeek = info?.Controls?.IsPlaybackPositionEnabled == true;
         }
-        catch { IsPlaying = false; }
+        catch { IsPlaying = false; CanSeek = false; }
     }
 
     private void ReadTimeline()
@@ -104,8 +108,9 @@ internal sealed class MediaWatcher
         {
             var t = _session?.GetTimelineProperties();
             if (t == null) return;
-            Position = t.Position;
+            Position = t.Position - t.StartTime;
             Duration = t.EndTime - t.StartTime;
+            _start = t.StartTime;
             _positionAt = t.LastUpdatedTime;
         }
         catch { }
@@ -165,6 +170,19 @@ internal sealed class MediaWatcher
             if (!gone) Log.Write($"media {step}: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}".TrimEnd());
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>Jump to a point in the song. Shown straight away; the app confirms with a timeline update.</summary>
+    public async void Seek(TimeSpan to)
+    {
+        var session = _session;
+        if (session == null || !CanSeek) return;
+        if (Duration > TimeSpan.Zero) to = TimeSpan.FromTicks(Math.Clamp(to.Ticks, 0, Duration.Ticks));
+        Position = to;
+        _positionAt = DateTimeOffset.Now;
+        Changed?.Invoke();
+        try { await session.TryChangePlaybackPositionAsync((_start + to).Ticks); }
+        catch (Exception ex) { Log.Write("media seek: " + ex.Message); }
     }
 
     public async void PlayPause() { try { if (_session != null) await _session.TryTogglePlayPauseAsync(); } catch { } }

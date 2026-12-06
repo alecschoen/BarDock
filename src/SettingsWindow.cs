@@ -271,6 +271,12 @@ internal sealed partial class SettingsWindow : Window
                     _s.DockShowRunning = on;
                     App.Current_.ForDocks(d => d.PinsChanged());
                 }));
+                if (_s.DockShowRunning)
+                    Add(Toggle("Divider before open apps", "A line between the pinned apps and the open ones that aren’t pinned", _s.DockDivider, on =>
+                    {
+                        _s.DockDivider = on;
+                        App.Current_.ForDocks(d => d.PinsChanged());
+                    }));
                 Add(Toggle("Window previews on hover", null, _s.DockPreviews, on => _s.DockPreviews = on));
                 Add(Toggle("Badges", "Counts apps show on their taskbar button, like unread mail", _s.DockBadges, on => { _s.DockBadges = on; App.Current_.ForDocks(d => d.SignalsChanged()); }));
                 Add(Toggle("Progress bars", "A bar on the icon while an app downloads or copies", _s.DockProgress, on => { _s.DockProgress = on; App.Current_.ForDocks(d => d.SignalsChanged()); }));
@@ -281,18 +287,26 @@ internal sealed partial class SettingsWindow : Window
                     _s.DockThisDesktop = on;
                     App.Current_.ForDocks(d => d.PinsChanged());
                 }));
-                Add(Toggle("Recent apps", "The last 3 apps you closed, after a divider, a little faded", _s.DockRecent, on =>
+                Add(Toggle("Recent apps", "The last 3 apps you closed, after a divider", _s.DockRecent, on =>
                 {
                     _s.DockRecent = on;
                     if (!on) _s.RecentApps.Clear();
                     App.Current_.ForDocks(d => d.PinsChanged());
                 }));
+                Add(Toggle("Downloads", "The Downloads folder as a stack in the dock", _s.DockDownloads, on =>
+                {
+                    _s.DockDownloads = on;
+                    App.Current_.ForDocks(d => d.PinsChanged());
+                }));
+                if (_s.DockDownloads)
                 Add(Row("Downloads opens as", "Fan: the newest files in a curve. Grid: the whole folder as icons. List: a menu, with subfolders beside it", Segments(ViewOptions, _s.DownloadsView, k => _s.DownloadsView = k)));
+                if (_s.DockDownloads)
                 Add(Row("Downloads icon", "The folder, or its newest file on a little pile", Segments(IconOptions, _s.DownloadsIcon, k =>
                 {
                     _s.DownloadsIcon = k;
                     App.Current_.ForDocks(d => d.StacksChanged());
                 })));
+                if (_s.DockDownloads)
                 Add(Row("Downloads order", "Each stack has its own order and view in its right-click menu", Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
                 Add(AppsRow());
                 Add(StacksRow());
@@ -497,7 +511,7 @@ internal sealed partial class SettingsWindow : Window
         head.Children.Add(add);
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(Ui.Text("Stacks", _fg, 13));
-        var note = Ui.Text("Folders next to Downloads, each opening as a Fan, Grid or List. You can also drag a folder onto the dock, right of the divider.", _sub, 11.5);
+        var note = Ui.Text("Folders in the dock, each opening as a Fan, Grid or List. You can also drag a folder onto the dock, right of the divider, and drag a stack in among your apps.", _sub, 11.5);
         note.TextWrapping = TextWrapping.Wrap;
         note.Margin = new Thickness(0, 2, 12, 8);
         titles.Children.Add(note);
@@ -509,6 +523,7 @@ internal sealed partial class SettingsWindow : Window
             var remove = Ui.Button(Icons.Line(MenuIcons.Close, 13, _sub, 1.8), _t, () =>
             {
                 _s.Stacks.Remove(st);
+                _s.Pinned.RemoveAll(p => p.Stack && string.Equals(p.Path.TrimEnd('\\'), st.Path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
                 _s.Save();
                 App.Current_.ForDocks(d => d.PinsChanged());
                 Render();
@@ -588,7 +603,10 @@ internal sealed partial class SettingsWindow : Window
     {
         var grip = Icons.Line("M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01", 14, _sub, 2.8);
         var icon = new Border { Width = 24, Height = 24, Margin = new Thickness(10, 0, 10, 0) };
-        if (IconCache.Get(pin.Path, 64) is ImageSource img) icon.Background = IconCache.Brush(img);
+        bool downloads = pin.Stack && pin.Path == PinnedApp.DownloadsPath;
+        string name = !pin.Stack ? pin.Name : downloads ? "Downloads" : Launcher.FolderName(pin.Path);
+        if (pin.Stack) icon.Child = new FolderIcon(FolderIcon.GlyphFor(downloads ? Launcher.Downloads : pin.Path));
+        else if (IconCache.Get(pin.Path, 64) is ImageSource img) icon.Background = IconCache.Brush(img);
         else
         {
             icon.CornerRadius = new CornerRadius(6);
@@ -599,10 +617,13 @@ internal sealed partial class SettingsWindow : Window
         var remove = Ui.Button(Icons.Line(MenuIcons.Close, 13, _sub, 1.8), _t, () =>
         {
             _s.Pinned.Remove(pin);
+            // A stack among the apps leaves the dock altogether (Downloads can come back with its switch).
+            if (downloads) _s.DockDownloads = false;
+            else if (pin.Stack) _s.Stacks.RemoveAll(x => string.Equals(x.Path.TrimEnd('\\'), pin.Path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
             _s.Save();
             App.Current_.ForDocks(d => d.PinsChanged());
             Render();
-        }, "Remove " + pin.Name + " from the dock", 30);
+        }, "Remove " + name + " from the dock", 30);
         remove.CornerRadius = new CornerRadius(7);
         var d = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(grip, System.Windows.Controls.Dock.Left);
@@ -611,7 +632,7 @@ internal sealed partial class SettingsWindow : Window
         d.Children.Add(grip);
         d.Children.Add(icon);
         d.Children.Add(remove);
-        d.Children.Add(Ui.Text(pin.Name, _fg, 13));
+        d.Children.Add(Ui.Text(name, _fg, 13));
         var item = new Border
         {
             Child = d, Padding = new Thickness(8, 4, 4, 4), Margin = new Thickness(0, 0, 0, 4), CornerRadius = new CornerRadius(8),
@@ -710,7 +731,7 @@ internal sealed partial class SettingsWindow : Window
             double[] wave = { 0, 0.07, 0.2, 0.07, 0, 0, 0 };
             var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
             int i = 0;
-            foreach (var pin in _s.Pinned.Take(6))
+            foreach (var pin in _s.Pinned.Where(p => !p.Stack).Take(6))
             {
                 double sz = size * bump[i];
                 var tile = new Border { Width = sz, Height = sz };
@@ -756,8 +777,37 @@ internal sealed partial class SettingsWindow : Window
 
     // ───────────────────────── restart banner ─────────────────────────
 
+    /// <summary>BarDock was made again in new colours: show this window in them too, where it was.</summary>
+    public static void LookChanged(Hub hub)
+    {
+        if (_open is not { } w || ReferenceEquals(w._t, hub.Theme)) return;
+        double left = w.Left, top = w.Top;
+        string section = w._section;
+        int step = w._step;
+        bool setup = step >= 0;
+        // Closing the setup marks it done; it's still going, so put that back.
+        bool done = hub.Settings.SetupDone;
+        w.Close();
+        if (hub.Settings.SetupDone != done) { hub.Settings.SetupDone = done; hub.Settings.Save(); }
+        if (setup) OpenSetup(hub); else Open(hub);
+        if (_open is not { } n) return;
+        n.WindowStartupLocation = WindowStartupLocation.Manual;
+        n.Left = left; n.Top = top;
+        if (setup) n.Go(step);
+        else { n._section = section; n.Render(); }
+    }
+
     private void RenderBanner()
     {
+        // Everything applies as it's changed now (see App.ApplyLive): no restart needed, so no banner.
+        if (RestartKey(_s) != StartedWith)
+        {
+            StartedWith = RestartKey(_s);
+            App.Current_.ApplyLiveSoon();
+        }
+        _banner.Visibility = Visibility.Collapsed;
+        return;
+#pragma warning disable CS0162 // the banner is kept for anything that may need a restart again
         if (RestartKey(_s) == StartedWith) { _banner.Visibility = Visibility.Collapsed; return; }
         var restart = new Border
         {

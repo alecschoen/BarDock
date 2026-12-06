@@ -53,7 +53,8 @@ the music stops.
 ### The dock
 
 Pinned apps come first, then other open apps, then the stacks and the Recycle
-Bin. Icons magnify under the mouse; turn that off and they rise in a gentle
+Bin. Stacks can sit among the pinned apps too: drag one there. A divider
+between the pinned and the other open apps is an option in Settings → Dock. Icons magnify under the mouse; turn that off and they rise in a gentle
 wave instead, without changing size. Clicking an icon
 starts the app, switches to it, or cycles through its windows. Hovering over a
 running app shows live previews of its windows; click one to switch to it, or
@@ -99,7 +100,7 @@ Click a file to open it, or drag it out to a folder, the Recycle Bin or an
 app, the same as from File Explorer. Right-click a file for Open, Open with…,
 Show in File Explorer, Copy, Copy as path and Move to Recycle Bin. Right-click
 a stack to change its view, sort it by date, name or kind, or remove it from
-the dock.
+the dock. Downloads can be removed too; Settings → Dock brings it back.
 
 ### Background apps
 
@@ -123,10 +124,10 @@ Right-click the bar for the quick menu:
 </p>
 
 **Settings…** opens the settings window. Pick a section on the left; the
-picture at the top shows the bar and dock with your changes. Most changes
-apply straight away, and the few that need a restart show a **Restart now**
-button. The Dock section lists the dock's apps: drag to reorder, or × to
-remove one.
+picture at the top shows the bar and dock with your changes. Changes apply
+straight away, colours and icon size included: the bar and dock are redrawn
+in a moment, without restarting BarDock. The Dock section lists the dock's
+apps: drag to reorder, or × to remove one.
 
 <p align="center">
   <img src="docs/images/settings.png" width="620" alt="The settings window on the Dock section, with a live preview of the dock above its settings">
@@ -163,7 +164,8 @@ and costing nothing while off:
   card (Wi-Fi, Bluetooth, dark mode, night light, brightness, sound output);
   CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
   Klipper, OctoPrint); File Explorer buttons; window tabs; an app menu; a
-  shortcut to hide the bar
+  shortcut to hide the bar; the screen's brightness in the clock island;
+  BarDock's own volume pop-up in place of Windows' one
 - Dock: badges and progress bars, a bounce and an orange dot when an app needs
   you, Lift and Springy motions, recent apps, only this desktop's windows,
   stacks that show their newest file
