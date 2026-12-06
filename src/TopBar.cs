@@ -17,7 +17,7 @@ namespace BarDock;
 /// right: status) that grow into one seamless full-width bar when a window touches the top.
 /// The centre grows in place, in the same colour, to show music or volume, and opens on hover.
 /// </summary>
-internal sealed class TopBar : Window
+internal sealed partial class TopBar : Window
 {
     private const double BarH = 32, FloatTop = 5, FloatH = 30, Side = 8, TallH = 230;
 
@@ -82,7 +82,7 @@ internal sealed class TopBar : Window
     private readonly TextBlock _batText;
 
     // Island states
-    private enum Mode { Idle, Music, Volume }
+    private enum Mode { Idle, Music, Volume, Printing }
     private Mode _mode = Mode.Idle;
     private bool _expanded, _hovering;
     private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
@@ -109,8 +109,20 @@ internal sealed class TopBar : Window
     private readonly ContentControl _volCIcon = new();
     private readonly FrameworkElement _eqC, _eqE;
 
-    public TopBar(Hub hub)
+    /// <summary>The screen it's on (null: the main screen), and that screen's handle as last looked up.</summary>
+    private readonly string? _screenId;
+    private IntPtr _screen;
+    /// <summary>On the main screen (only that one handles shortcuts and the like).</summary>
+    public bool IsMain => _screenId == null;
+    /// <summary>Screens changed: look this one up again (its handle can change).</summary>
+    public void RefreshScreen() => _screen = Screens.Handle(_screenId);
+    public string? ScreenId => _screenId;
+    private MONITORINFO Mon() => _screenId == null ? PrimaryMonitor() : Screens.Of(_screen);
+
+    public TopBar(Hub hub, string? screenId = null)
     {
+        _screenId = screenId;
+        _screen = Screens.Handle(screenId);
         _hub = hub; _t = hub.Theme; _s = hub.Settings;
         _fg = Theme.Brush(_t.Fg); _sub = Theme.Brush(_t.Sub); _dim = Theme.Brush(_t.Dim); _accent = Theme.Brush(_t.Accent);
 
@@ -153,6 +165,9 @@ internal sealed class TopBar : Window
         var startBtn = Ui.Button(Icons.StartDots(14, _fg), _t, () => SendKeys(VK_LWIN), "Start");
         var sep = new Border { Width = 1, Height = 16, Background = Theme.Brush(_t.Line), Margin = new Thickness(6, 0, 8, 0) };
         var appRow = Ui.Row(0, _appIcon, _appName);
+        _appRow = appRow;
+        appRow.Background = Brushes.Transparent;
+        appRow.MouseLeftButtonUp += (_, e) => { if (_s.AppMenu) { e.Handled = true; ShowAppMenu(); } };
         _leftContent.Children.Add(startBtn);
         _leftContent.Children.Add(_desks);
         _leftContent.Children.Add(sep);
@@ -169,7 +184,8 @@ internal sealed class TopBar : Window
         _batText = Ui.Text("", _fg, 12);
         _batText.Margin = new Thickness(5, 0, 0, 0);
         _batBtn = Ui.Button(Ui.Row(0, _batIcon, _batText), _t, () => OpenUri("ms-settings:batterysaver"), "Battery");
-        var search = Ui.Button(Icons.Line(Icons.Search, 15, _fg, 1.9), _t, () => SendKeys(VK_LWIN, 0x53), "Search (Win+S)");
+        var search = Ui.Button(Icons.Line(Icons.Search, 15, _fg, 1.9), _t, () => { if (_s.Search) SearchWindow.Toggle(_hub); else SendKeys(VK_LWIN, 0x53); },
+            _s.Search ? "Search (" + _s.SearchShortcut + ")" : "Search (Win+S)");
         if (_hub.Tray is { } tray)
         {
             var chev = Icons.Line("M6 15l6-6 6 6", 14, _fg, 2);
@@ -182,9 +198,11 @@ internal sealed class TopBar : Window
             tray.Changed += FillTray;
             FillTray();
         }
+        int extrasAt = _rightContent.Children.Count;
         foreach (var b in new[] { bell, _netBtn, _volBtn, _batBtn, search }) _rightContent.Children.Add(b);
         _rightContent.Margin = new Thickness(6, 0, 6, 0);
         SetupSegment(_right, _rightContent, HorizontalAlignment.Right);
+        InitExtras(extrasAt);
 
         // ── Centre island ──
         _island.Background = Theme.Brush(_t.PillBg);
@@ -192,9 +210,14 @@ internal sealed class TopBar : Window
         _island.Child = _islandGrid;
         _island.MouseEnter += (_, _) => { _hovering = true; _hoverTimer.Stop(); _hoverTimer.Start(); };
         _island.MouseLeave += (_, _) => { _hovering = false; _hoverTimer.Stop(); _hoverTimer.Start(); };
-        _island.MouseLeftButtonUp += (_, _) => { if (!_expanded) { _expanded = true; UpdateIsland(); } };
+        _island.MouseLeftButtonUp += (_, _) =>
+        {
+            // With the calendar on, clicking the clock opens the month (music and prints keep their own card).
+            if (_s.Calendar && _mode == Mode.Idle) { ToggleCalendar(); return; }
+            if (!_expanded) { _expanded = true; UpdateIsland(); }
+        };
         _island.MouseWheel += (_, e) => { if (_mode == Mode.Volume) { NudgeVolume(e.Delta > 0 ? 2 : -2); e.Handled = true; } };
-        _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); if (_expanded != _hovering) { _expanded = _hovering; UpdateIsland(); } };
+        _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); if (CalendarOpen) return; if (_expanded != _hovering) { _expanded = _hovering; UpdateIsland(); } };
         _root.Children.Add(_island);
         _root.Children.Add(_islandEdge);
         _outline.Stroke = Theme.Brush(_t.Line);
@@ -226,14 +249,15 @@ internal sealed class TopBar : Window
         _eqE = Ui.Equalizer(pink, 14);
         _musicE = BuildMusicExpanded();
 
-        foreach (var p in new[] { _idleC, _musicC, _volC })
+        (_printC, _printE) = BuildPrintPanels();
+        foreach (var p in new[] { _idleC, _musicC, _volC, _printC })
         {
             p.HorizontalAlignment = HorizontalAlignment.Center;
             p.VerticalAlignment = VerticalAlignment.Top;
             p.Visibility = Visibility.Hidden;
             _islandGrid.Children.Add(p);
         }
-        foreach (var p in new[] { _idleE, _musicE })
+        foreach (var p in new[] { _idleE, _musicE, _printE })
         {
             p.HorizontalAlignment = HorizontalAlignment.Left;
             p.VerticalAlignment = VerticalAlignment.Top;
@@ -255,6 +279,7 @@ internal sealed class TopBar : Window
         };
         _slow.Tick += (_, _) => { UpdateStatus(); UpdateDesktops(); };
         _hub.Changed += OnHubChanged;
+        BuildExtras();
         _hub.Media.Changed += UpdateIsland;
 
         SourceInitialized += OnSourceInitialized;
@@ -265,7 +290,10 @@ internal sealed class TopBar : Window
             _clock.Start(); _fast.Start(); _slow.Start();
             _attach.Snap(); _islW.Snap(); _islH.Snap();
             _loop.Kick();
+            // Show() makes the window visible after this runs, so a bar hidden by the shortcut is hidden again once it has drawn.
+            if (UserHidden) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ApplyVisibility));
         };
+        ContentRendered += (_, _) => { if (UserHidden && !_peeking) ApplyVisibility(); };
     }
 
     private void SetupSegment(Border seg, StackPanel content, HorizontalAlignment align)
@@ -334,8 +362,11 @@ internal sealed class TopBar : Window
             _backdrop = new Backdrop();
             _backdrop.Show();
         }
-        CreateAppBar();
+        if (UserHidden) { _peekTimer.Start(); }
+        else CreateAppBar();
         Reposition();
+        ApplyVisibility();
+        ApplyShortcuts();
     }
 
     // ───────────────────────── background apps ─────────────────────────
@@ -346,7 +377,7 @@ internal sealed class TopBar : Window
         if (tray == null || _hwnd == IntPtr.Zero) return;
         if (TrayCard.Open_ != null) { TrayCard.Open_.Close(); return; }
         if ((DateTime.Now - TrayCard.ClosedAt).TotalMilliseconds < 300) return; // this click is what just closed it
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         double bottom = _attach.Target > 0.5 ? BarH : FloatTop + FloatH;
         int right = (int)Math.Round(_right.PointToScreen(new Point(_right.ActualWidth, 0)).X);
         if (_attach.Target > 0.5) right -= (int)Math.Round(8 * _scale);
@@ -357,7 +388,7 @@ internal sealed class TopBar : Window
     }
 
     /// <summary>Where the bar ends on screen, in physical pixels.</summary>
-    private int BarBottomPx() => PrimaryMonitor().rcMonitor.Top + (int)Math.Round((_attach.Target > 0.5 ? BarH : FloatTop + FloatH) * _scale);
+    private int BarBottomPx() => Mon().rcMonitor.Top + (int)Math.Round((_attach.Target > 0.5 ? BarH : FloatTop + FloatH) * _scale);
 
     private void Turn(double to) => _trayTurn.BeginAnimation(RotateTransform.AngleProperty,
         new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(200)) { EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut } });
@@ -482,7 +513,7 @@ internal sealed class TopBar : Window
     /// <summary>Where a card that comes up on its own hangs from: under the left pill (screen pixels).</summary>
     internal (int x, int y, double scale) CardAnchor()
     {
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         double bottom = _attach.Target > 0.5 ? BarH : FloatTop + FloatH;
         return (mon.Left + (int)Math.Round(40 * _scale), mon.Top + (int)Math.Round((bottom + 6) * _scale), _scale);
     }
@@ -491,7 +522,7 @@ internal sealed class TopBar : Window
     {
         if (_hwnd == IntPtr.Zero) return;
         GetCursorPos(out POINT p);
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         double bottom = _attach.Target > 0.5 ? BarH : FloatTop + FloatH;
         var menu = App.BuildMenu();
         _menuOpen = true;
@@ -501,7 +532,7 @@ internal sealed class TopBar : Window
 
     private void CreateAppBar()
     {
-        _appBar = new AppBar(_hwnd);
+        _appBar = new AppBar(_hwnd, Mon);
         _appBar.FullscreenChanged += full =>
         {
             // Clicking the desktop can also report "full screen"; ignore that.
@@ -515,14 +546,13 @@ internal sealed class TopBar : Window
     {
         if (hide == _hiddenForFullscreen) return;
         _hiddenForFullscreen = hide;
-        ShowWindow(_hwnd, hide ? SW_HIDE : SW_SHOWNOACTIVATE);
-        _backdrop?.Hide(hide);
-        if (!hide) _loop.Kick();
+        ApplyVisibility();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WM_MOUSEACTIVATE) { handled = true; return new IntPtr(MA_NOACTIVATE); }
+        if (msg == Hotkeys.WM_HOTKEY) { handled = true; int id = wParam.ToInt32(); Dispatcher.BeginInvoke(new Action(() => OnHotkey(id))); return IntPtr.Zero; }
         if (msg == _taskbarCreatedMsg)
         {
             // Explorer restarted: register again so the space stays reserved, and hide the new taskbar.
@@ -534,7 +564,8 @@ internal sealed class TopBar : Window
     public void ResetAppBar()
     {
         _appBar?.Dispose();
-        CreateAppBar();
+        _appBar = null;
+        if (!UserHidden) CreateAppBar();
         SetFullscreenHidden(false);
     }
 
@@ -542,12 +573,12 @@ internal sealed class TopBar : Window
     public void Reposition()
     {
         if (_hwnd == IntPtr.Zero) return;
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left, mon.Top, mon.Width, 40, SWP_NOACTIVATE);
         _scale = GetDpiForWindow(_hwnd) / 96.0;
         if (_scale <= 0) _scale = 1;
         _w = mon.Width / _scale;
-        SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left, mon.Top, mon.Width, (int)Math.Ceiling((_tall ? TallH : BarH + 4) * _scale), SWP_NOACTIVATE | (_hiddenForFullscreen ? 0 : SWP_SHOWWINDOW));
+        SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left, mon.Top, mon.Width, (int)Math.Ceiling((_tall ? TallH : BarH + 4) * _scale), SWP_NOACTIVATE | (_hiddenForFullscreen || (UserHidden && !_peeking) ? 0 : SWP_SHOWWINDOW));
         _root.Width = _w;
         _appBar?.Reserve((int)Math.Round(BarH * _scale));
         _loop.Kick();
@@ -557,7 +588,7 @@ internal sealed class TopBar : Window
     {
         if (tall == _tall || _hwnd == IntPtr.Zero) return;
         _tall = tall;
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left, mon.Top, mon.Width, (int)Math.Ceiling((tall ? TallH : BarH + 4) * _scale), SWP_NOACTIVATE);
     }
 
@@ -567,7 +598,7 @@ internal sealed class TopBar : Window
     {
         if (_hwnd == IntPtr.Zero) return;
         // Attach (one full bar) when any window reaches the top of the work area.
-        var mon = PrimaryMonitor();
+        var mon = Mon();
         bool attached = WindowTracker.AnyTouchesTop(_hub.Windows, mon, (int)Math.Round(14 * _scale));
         double target = attached ? 1 : 0;
         if (Math.Abs(_attach.Target - target) > 0.001) { _attach.Target = target; _loop.Kick(); }
@@ -592,9 +623,11 @@ internal sealed class TopBar : Window
         _chevron.Visibility = _appTitle.Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(_appIcon.Source, icon)) _appIcon.Source = icon;
         _appIcon.Visibility = icon != null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLeftExtras();
+        WatchPrinter();
 
         // Stay on top of other always-on-top windows now and then.
-        if (!_hiddenForFullscreen && !_menuOpen && !ForeignPopupOpen()) SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!_hiddenForFullscreen && !(UserHidden && !_peeking) && !_menuOpen && !ForeignPopupOpen()) SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     /// <summary>
@@ -744,7 +777,9 @@ internal sealed class TopBar : Window
         bool playing = media.HasMedia && media.IsPlaying;
         if (playing) _musicSeenAt = DateTime.Now;
         bool lingering = !playing && _songTitle.Text.Length > 0 && (DateTime.Now - _musicSeenAt).TotalSeconds < MusicGraceSec;
-        _mode = volumeRecent ? Mode.Volume : playing || lingering ? Mode.Music : Mode.Idle;
+        bool printing = PrintShowing(out var print);
+        if (printing) FillPrint(print);
+        _mode = volumeRecent ? Mode.Volume : playing || lingering ? Mode.Music : printing ? Mode.Printing : Mode.Idle;
 
         // Fill in the music parts
         if (media.HasMedia)
@@ -761,12 +796,13 @@ internal sealed class TopBar : Window
 
         FrameworkElement panel;
         double w, h;
-        bool big = _expanded && _mode != Mode.Volume;
-        if (big && (media.HasMedia || lingering)) { panel = _musicE; w = 380; h = 150; }
+        bool big = _expanded && _mode != Mode.Volume && !CalendarOpen;
+        if (big && _mode == Mode.Printing) { panel = _printE!; w = 340; h = 150; }
+        else if (big && (media.HasMedia || lingering)) { panel = _musicE; w = 380; h = 150; }
         else if (big) { panel = _idleE; w = 340; h = 96; }
         else
         {
-            panel = _mode switch { Mode.Music => _musicC, Mode.Volume => _volC, _ => _idleC };
+            panel = _mode switch { Mode.Music => _musicC, Mode.Volume => _volC, Mode.Printing => _printC!, _ => _idleC };
             panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             w = Math.Max(_mode == Mode.Idle ? 150 : 170, panel.DesiredSize.Width + 32);
             h = 0; // compact: follows the bar height
@@ -1024,6 +1060,10 @@ internal sealed class TopBar : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _hub.ExtrasChanged -= BuildExtras;
+        if (_watchedPrinter != null) _watchedPrinter.Changed -= OnPrinterChanged;
+        _explorerTimer.Stop(); _peekTimer.Stop();
+        if (_hwnd != IntPtr.Zero) { Hotkeys.Unregister(_hwnd, HotkeyHideBar); Hotkeys.Unregister(_hwnd, HotkeySearch); }
         _appBar?.Dispose();
         _backdrop?.Close();
         base.OnClosed(e);

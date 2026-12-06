@@ -15,7 +15,7 @@
     <ApplicationIcon>assets\BarDock.ico</ApplicationIcon>
     <AssemblyName>BarDock</AssemblyName>
     <RootNamespace>BarDock</RootNamespace>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <!-- Built-in COM interop is used for Core Audio and shell icons -->
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <!-- WPF app: the Windows Forms DPI advice does not apply -->
@@ -28,5 +28,6 @@
   <ItemGroup>
     <!-- Hosts the Windows notification area (tray icons), as RetroBar and Cairo do. Apache-2.0. -->
     <PackageReference Include="ManagedShell" Version="0.0.374" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
   </ItemGroup>
 </Project>

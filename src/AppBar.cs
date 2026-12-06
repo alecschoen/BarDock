@@ -20,14 +20,17 @@ internal sealed class AppBar : IDisposable
     public event Action<bool>? FullscreenChanged;
     public event Action? PositionChanged;
 
-    public AppBar(IntPtr hwnd)
+    private readonly Func<MONITORINFO> _monitor;
+
+    public AppBar(IntPtr hwnd, Func<MONITORINFO>? monitor = null)
     {
         _hwnd = hwnd;
+        _monitor = monitor ?? PrimaryMonitor;
         _callback = RegisterWindowMessage("BarDock.AppBarMessage");
         HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
     }
 
-    /// <summary>Reserve <paramref name="heightPx"/> physical pixels at the top of the primary monitor.</summary>
+    /// <summary>Reserve <paramref name="heightPx"/> physical pixels at the top of its monitor.</summary>
     public void Reserve(int heightPx)
     {
         _heightPx = heightPx;
@@ -38,7 +41,7 @@ internal sealed class AppBar : IDisposable
             SHAppBarMessage(ABM_NEW, ref abd);
             _registered = true;
         }
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = _monitor().rcMonitor;
         abd.uEdge = ABE_TOP;
         abd.rc = new RECT(mon.Left, mon.Top, mon.Right, mon.Top + heightPx);
         SHAppBarMessage(ABM_QUERYPOS, ref abd);

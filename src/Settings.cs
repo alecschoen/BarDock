@@ -66,6 +66,70 @@ internal sealed class Settings
     public List<string>? TrayPinned { get; set; }
     /// <summary>The order of the other tray icons in the Background apps card.</summary>
     public List<string> TrayOrder { get; set; } = new();
+    // ── Dock: what apps ask for (all off until you turn them on) ──
+    /// <summary>An app that wants your attention hops a few times in the dock.</summary>
+    public bool DockBounce { get; set; } = false;
+    /// <summary>After the hops, an orange dot stays on the app until you open it.</summary>
+    public bool DockAttentionDot { get; set; } = false;
+    /// <summary>Counts apps put on their taskbar button (unread mail, say), on the dock icon.</summary>
+    public bool DockBadges { get; set; } = false;
+    /// <summary>A bar on the dock icon while an app shows progress (a download, a copy).</summary>
+    public bool DockProgress { get; set; } = false;
+
+    // ── Top bar extras (all off until you turn them on) ──
+    /// <summary>Clicking the clock opens a month calendar with today's events.</summary>
+    public bool Calendar { get; set; } = false;
+    /// <summary>Calendar links (ICS) to read events from, encrypted for this Windows user.</summary>
+    public List<string> CalendarFeedsProtected { get; set; } = new();
+    /// <summary>The temperature in the bar, with a forecast card.</summary>
+    public bool Weather { get; set; } = false;
+    public string WeatherPlace { get; set; } = "";
+    public double? WeatherLat { get; set; }
+    public double? WeatherLon { get; set; }
+    /// <summary>c | f</summary>
+    public string WeatherUnit { get; set; } = "c";
+    /// <summary>A Control Center button: Wi-Fi, Bluetooth, dark mode, night light, brightness and sound.</summary>
+    public bool ControlCenter { get; set; } = false;
+    /// <summary>CPU, memory and network speed in the bar.</summary>
+    public bool SystemMonitor { get; set; } = false;
+    /// <summary>A running 3D print shows in the clock island.</summary>
+    public bool Printer3D { get; set; } = false;
+    public PrinterSettings Printer { get; set; } = new();
+    /// <summary>Buttons for File Explorer (new folder, copy path…) when it's in front.</summary>
+    public bool ExplorerActions { get; set; } = false;
+    /// <summary>The front app's windows as tabs in the bar.</summary>
+    public bool WindowTabs { get; set; } = false;
+    /// <summary>Clicking the app's name opens a menu for it (windows, minimise, quit…).</summary>
+    public bool AppMenu { get; set; } = false;
+    /// <summary>A shortcut hides the bar; push the mouse to the top edge to peek at it.</summary>
+    public bool BarHideKey { get; set; } = false;
+    public string BarHideShortcut { get; set; } = "Win+Ctrl+T";
+    /// <summary>The bar is hidden right now (kept across restarts).</summary>
+    public bool BarHidden { get; set; } = false;
+    /// <summary>BarDock's own search for apps, files, settings and sums.</summary>
+    public bool Search { get; set; } = false;
+    public string SearchShortcut { get; set; } = "Alt+Space";
+
+    // ── Screens ──
+    /// <summary>Where the top bar shows: main | all | pick.</summary>
+    public string BarScreens { get; set; } = "main";
+    public List<string> BarScreenIds { get; set; } = new();
+    /// <summary>Where the dock shows: main | all | pick.</summary>
+    public string DockScreens { get; set; } = "main";
+    public List<string> DockScreenIds { get; set; } = new();
+
+    // ── Hot corners: none | desktop | taskview | search | lock | screenoff ──
+    public string CornerTopLeft { get; set; } = "none";
+    public string CornerTopRight { get; set; } = "none";
+    public string CornerBottomLeft { get; set; } = "none";
+    public string CornerBottomRight { get; set; } = "none";
+
+    /// <summary>Where the accent colour comes from: custom (Accent) | windows | wallpaper.</summary>
+    public string AccentSource { get; set; } = "custom";
+
+    /// <summary>The first-run setup has been shown.</summary>
+    public bool SetupDone { get; set; } = false;
+
     /// <summary>Look for a new version on GitHub once a day and offer it.</summary>
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>For testing: where to read the newest release from instead of GitHub (a URL or a file).</summary>

@@ -17,6 +17,17 @@ internal sealed class Hub : IDisposable
     public AudioVolume Audio { get; } = new();
     /// <summary>The background apps (tray icons); null when hosting them failed or is turned off.</summary>
     public TrayHost? Tray { get; set; }
+    /// <summary>Badges, progress and attention requests from apps; null unless a dock setting shows them.</summary>
+    public TaskSignals? Signals { get; set; }
+
+    // The bar's optional extras, shared by the bars on every screen. Null while turned off (then they cost nothing).
+    public WeatherService? Weather { get; private set; }
+    public CalendarFeed? Calendar { get; private set; }
+    public SysMonitor? SysMon { get; private set; }
+    public PrinterWatcher? Printer { get; private set; }
+    /// <summary>One of the extras was turned on or off, or set up differently.</summary>
+    public event Action? ExtrasChanged;
+    private readonly Dispatcher _ui;
 
     public List<AppWindow> Windows { get; private set; } = new();
     public AppWindow? Foreground { get; private set; }
@@ -34,6 +45,7 @@ internal sealed class Hub : IDisposable
         Settings = settings;
         Theme = new Theme(settings);
         Media = new MediaWatcher(ui);
+        _ui = ui;
         _onEvent = OnWinEvent;
         _timer.Tick += (_, _) => Refresh();
         _soon.Tick += (_, _) => { _soon.Stop(); Refresh(); };
@@ -75,8 +87,35 @@ internal sealed class Hub : IDisposable
         catch (Exception ex) { Log.Write("refresh: " + ex); }
     }
 
+    /// <summary>Start or stop the bar's extras to match the settings. <paramref name="restart"/> starts the named
+    /// ones afresh (weather, calendar, printer), for when their place, links or printer changed.</summary>
+    public void ApplyExtras(params string[] restart)
+    {
+        var s = Settings;
+        bool Again(string n) => Array.IndexOf(restart, n) >= 0;
+
+        bool weather = s.Weather && s.WeatherLat.HasValue && s.WeatherLon.HasValue;
+        if (Weather != null && (!weather || Again("weather"))) { Weather.Dispose(); Weather = null; }
+        if (weather && Weather == null) { Weather = new WeatherService(s, _ui); Weather.Start(); }
+
+        bool cal = s.Calendar && s.CalendarFeedsProtected.Count > 0;
+        if (Calendar != null && (!cal || Again("calendar"))) { Calendar.Dispose(); Calendar = null; }
+        if (cal && Calendar == null) { Calendar = new CalendarFeed(s, _ui); Calendar.Start(); }
+
+        if (SysMon != null && !s.SystemMonitor) { SysMon.Dispose(); SysMon = null; }
+        if (s.SystemMonitor && SysMon == null) { SysMon = new SysMonitor(_ui); SysMon.Start(); }
+
+        bool printer = s.Printer3D && s.Printer.Host.Trim().Length > 0;
+        if (Printer != null && (!printer || Again("printer"))) { Printer.Dispose(); Printer = null; }
+        if (printer && Printer == null) { Printer = new PrinterWatcher(s.Printer, _ui); Printer.Start(); }
+
+        ExtrasChanged?.Invoke();
+    }
+
     public void Dispose()
     {
+        Weather?.Dispose(); Calendar?.Dispose(); SysMon?.Dispose(); Printer?.Dispose();
+        Weather = null; Calendar = null; SysMon = null; Printer = null;
         _timer.Stop();
         foreach (var h in _hooks) if (h != IntPtr.Zero) UnhookWinEvent(h);
         _hooks.Clear();

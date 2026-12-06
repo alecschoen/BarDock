@@ -18,7 +18,7 @@ namespace BarDock;
 /// picture of the bar and dock that shows what they'll look like. Changes save as you make them; the ones
 /// BarDock can only pick up at start show a "Restart now" banner.
 /// </summary>
-internal sealed class SettingsWindow : Window
+internal sealed partial class SettingsWindow : Window
 {
     private static SettingsWindow? _open;
 
@@ -26,7 +26,9 @@ internal sealed class SettingsWindow : Window
     public static string StartedWith = "";
 
     public static string RestartKey(Settings s) =>
-        string.Join("|", s.Dark, s.Accent, s.Blur, s.HideTaskbar, s.ShowDock, s.DockIconSize, s.Tray, s.ShowWindowTitle);
+        string.Join("|", s.Dark, s.Accent, s.AccentSource, s.Blur, s.HideTaskbar, s.ShowDock, s.DockIconSize, s.Tray, s.ShowWindowTitle,
+            // Apps' badges, progress and calls for attention are only listened for when one of them is on at start.
+            s.DockBadges || s.DockProgress || s.DockBounce || s.DockAttentionDot);
 
     public static void Open(Hub hub)
     {
@@ -36,7 +38,7 @@ internal sealed class SettingsWindow : Window
             _open.Activate();
             return;
         }
-        _open = new SettingsWindow(hub);
+        _open = new SettingsWindow(hub, setup: false);
         Action refresh = () => { if (_open is { } w && w._section == "general") w.Render(); };
         Updater.Changed += refresh;
         _open.Closed += (_, _) => { _open = null; Updater.Changed -= refresh; };
@@ -51,6 +53,7 @@ internal sealed class SettingsWindow : Window
         ("bar", "Top bar", "The strip across the top of the screen.", "M3 4h18v16H3zM3 9h18"),
         ("dock", "Dock", "The row of apps along the bottom of the screen.", "M3 4h18v16H3zM6 15h12v2.5H6z"),
         ("tray", "Background apps", "Tray icons, in the bar and in the Background apps card.", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"),
+        ("screens", "Screens & corners", "Which screens get the bar and the dock, and what the screen’s corners do.", "M3 5h12v9H3zM9 14v3M6 17h6M17 8h4v8h-4z"),
     };
 
     private static readonly (string Hex, string Name)[] Accents =
@@ -74,8 +77,9 @@ internal sealed class SettingsWindow : Window
     private readonly ScrollViewer _scroll;
     private StackPanel? _apps;
 
-    private SettingsWindow(Hub hub)
+    private SettingsWindow(Hub hub, bool setup)
     {
+        if (setup) _step = 0;
         _hub = hub; _s = hub.Settings; _t = hub.Theme;
         _dark = _s.Dark;
         _fg = Theme.Brush(_t.Fg);
@@ -159,8 +163,11 @@ internal sealed class SettingsWindow : Window
         DockPanel.SetDock(head, System.Windows.Controls.Dock.Top);
         DockPanel.SetDock(_preview, System.Windows.Controls.Dock.Top);
         DockPanel.SetDock(_banner, System.Windows.Controls.Dock.Bottom);
+        DockPanel.SetDock(_footer, System.Windows.Controls.Dock.Bottom);
+        _footer.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
         main.Children.Add(head);
         main.Children.Add(_preview);
+        main.Children.Add(_footer);
         main.Children.Add(_banner);
         main.Children.Add(_scroll);
 
@@ -176,7 +183,7 @@ internal sealed class SettingsWindow : Window
     }
 
     /// <summary>The accent as picked here, so the window's own controls show the choice straight away.</summary>
-    private Color Accent => ParseColor(_s.Accent, _t.Accent);
+    private Color Accent => _s.AccentSource is "windows" or "wallpaper" ? WallpaperAccent.Resolve(_s, _t.Accent) : ParseColor(_s.Accent, _t.Accent);
 
     private void DragWindow(object sender, MouseButtonEventArgs e)
     {
@@ -187,6 +194,7 @@ internal sealed class SettingsWindow : Window
 
     private void Render()
     {
+        if (_step >= 0) { RenderSetup(); RenderPreview(); RenderBanner(); return; }
         var sec = Sections.First(x => x.Id == _section);
         _title.Text = sec.Name;
         _blurb.Text = sec.Blurb;
@@ -215,6 +223,7 @@ internal sealed class SettingsWindow : Window
                     Updater.Available is { } update
                         ? TextButton("Update to " + Updater.Show(update.Version), () => Updater.Install(update))
                         : TextButton(Updater.Busy ? "Checking…" : "Check now", () => _ = Updater.CheckAsync(offer: false))));
+                Add(Row("First-run setup", "The pages that came up the first time, one area at a time", TextButton("Run again", () => { Close(); OpenSetup(_hub); })));
                 Add(Row("Settings file", "Everything here, as text, for anything this window doesn't cover",
                     TextButton("Open", () =>
                     {
@@ -225,12 +234,22 @@ internal sealed class SettingsWindow : Window
             case "look":
                 Add(Row("Theme", _s.AutoTheme ? "Follows Windows: " + (_s.Dark ? "dark" : "light") + " right now" : null,
                     Segments(new[] { ("auto", "Automatic"), ("dark", "Dark"), ("light", "Light") }, _s.AutoTheme ? "auto" : _s.Dark ? "dark" : "light", k => _s.Theme = k)));
-                Add(Row("Accent colour", null, Swatches()));
+                Add(Row("Accent colour", _s.AccentSource switch
+                {
+                    "windows" => "The accent colour set in Windows",
+                    "wallpaper" => "Picked from your wallpaper; follows it when it changes",
+                    _ => null,
+                }, Segments(new[] { ("custom", "Your pick"), ("windows", "Windows"), ("wallpaper", "Wallpaper") }, _s.AccentSource, k => _s.AccentSource = k)));
+                if (_s.AccentSource is not ("windows" or "wallpaper")) Add(Row("", null, Swatches()));
                 Add(Toggle("Glass blur", "Blurs what is behind the bar, the dock and menus", _s.Blur, on => _s.Blur = on));
                 break;
             case "bar":
                 Add(Toggle("24-hour clock", _s.Use24Hour ? "Shows 14:05" : "Shows 2:05", _s.Use24Hour, on => _s.Use24Hour = on));
                 Add(Toggle("Show the active app’s name", "Next to the Start button, like a menu bar", _s.ShowWindowTitle, on => _s.ShowWindowTitle = on));
+                BarExtrasRows();
+                break;
+            case "screens":
+                ScreensRows();
                 break;
             case "dock":
                 Add(Toggle("Show the dock", null, _s.ShowDock, on => _s.ShowDock = on));
@@ -245,30 +264,34 @@ internal sealed class SettingsWindow : Window
                 Add(Row("Hide the dock", null, Segments(new[] { ("dodge", "When covered"), ("always", "Always"), ("never", "Never") }, _s.DockHide, k =>
                 {
                     _s.DockHide = k;
-                    App.Current_.DockWindow?.SettingsChanged();
+                    App.Current_.ForDocks(d => d.SettingsChanged());
                 })));
                 Add(Toggle("Show open apps that aren’t pinned", null, _s.DockShowRunning, on =>
                 {
                     _s.DockShowRunning = on;
-                    App.Current_.DockWindow?.PinsChanged();
+                    App.Current_.ForDocks(d => d.PinsChanged());
                 }));
                 Add(Toggle("Window previews on hover", null, _s.DockPreviews, on => _s.DockPreviews = on));
+                Add(Toggle("Badges", "Counts apps show on their taskbar button, like unread mail", _s.DockBadges, on => { _s.DockBadges = on; App.Current_.ForDocks(d => d.SignalsChanged()); }));
+                Add(Toggle("Progress bars", "A bar on the icon while an app downloads or copies", _s.DockProgress, on => { _s.DockProgress = on; App.Current_.ForDocks(d => d.SignalsChanged()); }));
+                Add(Toggle("Bounce when an app needs you", "It hops 3 times when it asks for attention", _s.DockBounce, on => _s.DockBounce = on));
+                Add(Toggle("Attention dot", "Then an orange dot stays until you open the app", _s.DockAttentionDot, on => { _s.DockAttentionDot = on; App.Current_.ForDocks(d => d.SignalsChanged()); }));
                 Add(Toggle("Only this desktop’s windows", "With several virtual desktops, the dock shows the apps open on the one you’re on", _s.DockThisDesktop, on =>
                 {
                     _s.DockThisDesktop = on;
-                    App.Current_.DockWindow?.PinsChanged();
+                    App.Current_.ForDocks(d => d.PinsChanged());
                 }));
                 Add(Toggle("Recent apps", "The last 3 apps you closed, after a divider, a little faded", _s.DockRecent, on =>
                 {
                     _s.DockRecent = on;
                     if (!on) _s.RecentApps.Clear();
-                    App.Current_.DockWindow?.PinsChanged();
+                    App.Current_.ForDocks(d => d.PinsChanged());
                 }));
                 Add(Row("Downloads opens as", "Fan: the newest files in a curve. Grid: the whole folder as icons. List: a menu, with subfolders beside it", Segments(ViewOptions, _s.DownloadsView, k => _s.DownloadsView = k)));
                 Add(Row("Downloads icon", "The folder, or its newest file on a little pile", Segments(IconOptions, _s.DownloadsIcon, k =>
                 {
                     _s.DownloadsIcon = k;
-                    App.Current_.DockWindow?.StacksChanged();
+                    App.Current_.ForDocks(d => d.StacksChanged());
                 })));
                 Add(Row("Downloads order", "Each stack has its own order and view in its right-click menu", Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
                 Add(AppsRow());
@@ -487,7 +510,7 @@ internal sealed class SettingsWindow : Window
             {
                 _s.Stacks.Remove(st);
                 _s.Save();
-                App.Current_.DockWindow?.PinsChanged();
+                App.Current_.ForDocks(d => d.PinsChanged());
                 Render();
             }, "Remove " + Launcher.FolderName(st.Path) + " from the dock", 30);
             remove.CornerRadius = new CornerRadius(7);
@@ -497,7 +520,7 @@ internal sealed class SettingsWindow : Window
             var shows = Segments(new[] { ("folder", "Folder"), ("newest", "Newest") }, st.Icon, k =>
             {
                 st.Icon = k;
-                App.Current_.DockWindow?.StacksChanged();
+                App.Current_.ForDocks(d => d.StacksChanged());
             });
             shows.VerticalAlignment = VerticalAlignment.Center;
             shows.Margin = new Thickness(10, 0, 0, 0);
@@ -538,7 +561,7 @@ internal sealed class SettingsWindow : Window
             _s.Stacks.Add(new StackFolder { Path = path });
         }
         _s.Save();
-        App.Current_.DockWindow?.PinsChanged();
+        App.Current_.ForDocks(d => d.PinsChanged());
         Render();
     }
 
@@ -577,7 +600,7 @@ internal sealed class SettingsWindow : Window
         {
             _s.Pinned.Remove(pin);
             _s.Save();
-            App.Current_.DockWindow?.PinsChanged();
+            App.Current_.ForDocks(d => d.PinsChanged());
             Render();
         }, "Remove " + pin.Name + " from the dock", 30);
         remove.CornerRadius = new CornerRadius(7);
@@ -639,7 +662,7 @@ internal sealed class SettingsWindow : Window
                 _s.Pinned.Clear();
                 _s.Pinned.AddRange(order);
                 _s.Save();
-                App.Current_.DockWindow?.PinsChanged();
+                App.Current_.ForDocks(d => d.PinsChanged());
                 RenderPreview();
             }
         };
@@ -652,7 +675,7 @@ internal sealed class SettingsWindow : Window
     private void RenderPreview()
     {
         bool light = !_s.Dark;
-        var accent = Theme.Brush(ParseColor(_s.Accent, _t.Accent));
+        var accent = Theme.Brush(Accent);
         var fg = Theme.Brush(light ? Color.FromRgb(0x11, 0x18, 0x27) : Color.FromRgb(0xF5, 0xF5, 0xF7));
         var dim = Theme.Brush(light ? Color.FromArgb(0x66, 0x11, 0x18, 0x27) : Color.FromArgb(0x80, 0xF5, 0xF5, 0xF7));
         var barBg = Theme.Brush(light ? Color.FromArgb((byte)(_s.Blur ? 225 : 255), 240, 240, 246) : Color.FromArgb((byte)(_s.Blur ? 210 : 255), 26, 26, 34));
@@ -738,7 +761,7 @@ internal sealed class SettingsWindow : Window
         if (RestartKey(_s) == StartedWith) { _banner.Visibility = Visibility.Collapsed; return; }
         var restart = new Border
         {
-            MinHeight = 32, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(8), Background = Theme.Brush(ParseColor(_s.Accent, _t.Accent)),
+            MinHeight = 32, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(8), Background = Theme.Brush(Accent),
             Child = Ui.Text("Restart now", Brushes.White, 12.5, FontWeights.SemiBold), Cursor = Cursors.Hand, Focusable = true,
         };
         restart.MouseLeftButtonUp += (_, _) => { Close(); App.Current_.Restart(); };
@@ -756,7 +779,7 @@ internal sealed class SettingsWindow : Window
         d.Children.Add(msg);
         _banner.Child = d;
         _banner.Padding = new Thickness(28, 12, 20, 12);
-        _banner.Background = Theme.Brush(Theme.WithAlpha(ParseColor(_s.Accent, _t.Accent), 0.16));
+        _banner.Background = Theme.Brush(Theme.WithAlpha(Accent, 0.16));
         _banner.BorderBrush = _line;
         _banner.BorderThickness = new Thickness(0, 1, 0, 0);
         _banner.Visibility = Visibility.Visible;

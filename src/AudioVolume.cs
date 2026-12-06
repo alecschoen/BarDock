@@ -6,8 +6,9 @@ namespace BarDock;
 /// <summary>Master volume of the default speakers (Windows Core Audio).</summary>
 internal sealed class AudioVolume
 {
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-    private class MMDeviceEnumeratorCom { }
+    // Created by CLSID, not through a [ComImport] class: the enumerator is one shared object, and a typed class in
+    // two places makes whichever runs second fail its cast.
+    private static readonly Type? EnumeratorType = Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"));
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
@@ -49,7 +50,7 @@ internal sealed class AudioVolume
         if (_vol != null && (DateTime.Now - _acquiredAt).TotalSeconds < 5) return _vol;
         try
         {
-            var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+            var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
             if (en.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out var dev) != 0 || dev == null) return _vol = null;
             var iid = typeof(IAudioEndpointVolume).GUID;
             dev.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var o);

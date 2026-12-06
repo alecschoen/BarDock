@@ -15,7 +15,8 @@ internal sealed class Theme
     {
         bool dark = s.Dark;
         bool blur = s.Blur;
-        Accent = Parse(s.Accent, Color.FromRgb(0x3B, 0x82, 0xF6));
+        // Your colour, Windows' accent, or one taken from the wallpaper (Settings → Look).
+        Accent = WallpaperAccent.Resolve(s, Parse(s.Accent, Color.FromRgb(0x3B, 0x82, 0xF6)));
         if (dark)
         {
             Fg = Color.FromRgb(0xF5, 0xF5, 0xF7);

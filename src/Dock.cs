@@ -43,6 +43,16 @@ internal sealed class Dock : Window
         /// <summary>How far the icon rises in the wave that follows the mouse when magnify is off (in DIPs).</summary>
         public readonly Smooth Rise = new(0, 16);
         public DateTime BounceStart = DateTime.MinValue;
+        /// <summary>When the app last asked for attention with a bounce (they hop higher, and at most every 30 s).</summary>
+        public DateTime AttnStart = DateTime.MinValue;
+        /// <summary>An app asked for attention and hasn't been brought to the front since.</summary>
+        public bool Attention, WasFlashing;
+        /// <summary>Badge, progress bar and attention dot, drawn over the icon (only made when apps' signals are on).</summary>
+        public Viewbox? Deco;
+        public Image? BadgeImg;
+        public Border? ProgTrack, ProgFill;
+        public Ellipse? AttnDot;
+        public TaskSignals.ProgressKind ProgKind;
         /// <summary>The "springy" motion: how big the icon is drawn (1 = its size) and how fast that's changing.</summary>
         public double Spring = 1, SpringV;
         public double X, Size, Center;
@@ -128,8 +138,20 @@ internal sealed class Dock : Window
     /// <summary>Where the mouse was when a window was closed from the preview: the card, now smaller, stays until it moves.</summary>
     private POINT? _previewHoldAt;
 
-    public Dock(Hub hub)
+    /// <summary>The screen it's on (null: the main screen), and that screen's handle as last looked up.</summary>
+    private readonly string? _screenId;
+    private IntPtr _screen;
+    /// <summary>On the main screen (only that one handles shortcuts and the like).</summary>
+    public bool IsMain => _screenId == null;
+    /// <summary>Screens changed: look this one up again (its handle can change).</summary>
+    public void RefreshScreen() => _screen = Screens.Handle(_screenId);
+    public string? ScreenId => _screenId;
+    private MONITORINFO Mon() => _screenId == null ? PrimaryMonitor() : Screens.Of(_screen);
+
+    public Dock(Hub hub, string? screenId = null)
     {
+        _screenId = screenId;
+        _screen = Screens.Handle(screenId);
         _hub = hub; _t = hub.Theme; _s = hub.Settings;
         IconCache.Light = _t.Fg.R < 128;
         S = Math.Clamp(_s.DockIconSize, 32, 96);
@@ -185,6 +207,7 @@ internal sealed class Dock : Window
         _binTimer.Tick += (_, _) => { CheckBin(); CheckNewest(); };
         _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); MaybeShowPreview(); };
         _hub.Changed += OnHubChanged;
+        if (_hub.Signals != null) _hub.Signals.Changed += _ => { if (!_signalsDue) { _signalsDue = true; Dispatcher.BeginInvoke(new Action(UpdateSignals), DispatcherPriority.Background); } };
         SourceInitialized += OnSourceInitialized;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Reposition));
         Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _binTimer.Start(); CheckBin(); CheckNewest(); _slide.Snap(); _loop.Kick(); };
@@ -209,7 +232,7 @@ internal sealed class Dock : Window
     public void Reposition()
     {
         if (_hwnd == IntPtr.Zero) return;
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left + mon.Width / 2 - 50, mon.Bottom - 100, 100, 100, SWP_NOACTIVATE);
         _scale = GetDpiForWindow(_hwnd) / 96.0;
         if (_scale <= 0) _scale = 1;
@@ -235,6 +258,10 @@ internal sealed class Dock : Window
         _itemsKey = "";
         OnHubChanged();
     }
+
+    /// <summary>With a dock on several screens, the others show this dock's change to pins or stacks too.</summary>
+    private void SyncOthers(bool stacks = false) =>
+        App.Current_.ForDocks(d => { if (!ReferenceEquals(d, this)) { d.PinsChanged(); if (stacks) d.StacksChanged(); } });
 
     /// <summary>A stack's icon choice changed in the settings window.</summary>
     public void StacksChanged() => CheckNewest();
@@ -324,7 +351,7 @@ internal sealed class Dock : Window
         {
             var old = new Dictionary<string, Item>();
             foreach (var it in _items) old[it.Key] = it;
-            foreach (var it in _items) { _root.Children.Remove(it.Tile); _root.Children.Remove(it.Dot); }
+            foreach (var it in _items) { _root.Children.Remove(it.Tile); _root.Children.Remove(it.Dot); if (it.Deco != null) _root.Children.Remove(it.Deco); }
             _items.Clear();
             foreach (var d in list)
             {
@@ -334,6 +361,7 @@ internal sealed class Dock : Window
                 _items.Add(it);
                 _root.Children.Add(it.Tile);
                 _root.Children.Add(it.Dot);
+                if (_hub.Signals != null && it.Kind == Kind.App) _root.Children.Add(it.Deco ??= MakeDeco(it));
             }
             _itemsKey = key;
             Reposition();
@@ -348,7 +376,10 @@ internal sealed class Dock : Window
             bool front = running && fgKey != null && it.Windows.Any(w => w.AppKey == fgKey);
             it.Dot.Fill = front ? _accent : _dotBrush;
             it.Dot.Visibility = running ? Visibility.Visible : Visibility.Hidden;
+            // Bringing the app to the front answers its call for attention.
+            if (front || !running) it.Attention = false;
         }
+        UpdateSignals();
         UpdateHidden();
         if (_fanStack != null && !_items.Contains(_fanStack)) { SetFan(false); ClearFan(); }
         if (_fanOpen && _hub.Foreground != null && _hub.Foreground.Hwnd != _fanOpenedOver) SetFan(false);
@@ -367,7 +398,8 @@ internal sealed class Dock : Window
         var now = new Dictionary<string, (string name, string exe)>();
         foreach (var w in windows)
             if (!claimed.Contains(w) && !now.ContainsKey(w.AppKey)) now[w.AppKey] = (WindowTracker.DisplayName(w), w.ExePath);
-        if (_lastOpen != null)
+        // Only one dock keeps the list, or each screen's dock would add the same app again.
+        if (_lastOpen != null && ReferenceEquals(App.Current_.DockWindow, this))
         {
             bool changed = false;
             foreach (var (key, (name, exe)) in _lastOpen)
@@ -386,6 +418,101 @@ internal sealed class Dock : Window
             }
         }
         _lastOpen = now;
+    }
+
+    private bool _signalsDue;
+
+    /// <summary>A badge or progress setting changed: redraw (turning the attention dot off also clears it).</summary>
+    public void SignalsChanged()
+    {
+        if (!_s.DockAttentionDot) foreach (var it in _items) it.Attention = false;
+        UpdateSignals();
+    }
+    private static readonly Brush AttnBrush = Theme.Brush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+
+    /// <summary>The badge, progress bar and attention dot over an app's icon, laid out on a 52-unit icon and scaled with it.</summary>
+    private Viewbox MakeDeco(Item it)
+    {
+        var c = new Canvas { Width = 52, Height = 52 };
+        it.BadgeImg = new Image { Width = 22, Height = 22, Visibility = Visibility.Collapsed };
+        RenderOptions.SetBitmapScalingMode(it.BadgeImg, BitmapScalingMode.HighQuality);
+        it.BadgeImg.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.45 };
+        Canvas.SetLeft(it.BadgeImg, 36); Canvas.SetTop(it.BadgeImg, -6);
+        it.ProgFill = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Background = Brushes.White };
+        it.ProgTrack = new Border
+        {
+            Width = 40, Height = 5, CornerRadius = new CornerRadius(2.5), Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)), BorderThickness = new Thickness(0.75), // the empty part shows on dark icons too
+            Child = it.ProgFill, ClipToBounds = true, Visibility = Visibility.Collapsed,
+        };
+        Canvas.SetLeft(it.ProgTrack, 6); Canvas.SetTop(it.ProgTrack, 42);
+        it.AttnDot = new Ellipse { Width = 14, Height = 14, Fill = AttnBrush, Stroke = Theme.Brush(Color.FromRgb(_t.DockBg.R, _t.DockBg.G, _t.DockBg.B)), StrokeThickness = 2, Visibility = Visibility.Collapsed };
+        Canvas.SetTop(it.AttnDot, -4);
+        c.Children.Add(it.ProgTrack);
+        c.Children.Add(it.BadgeImg);
+        c.Children.Add(it.AttnDot);
+        var v = new Viewbox { Child = c, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+        Panel.SetZIndex(v, 5);
+        return v;
+    }
+
+    /// <summary>Show what apps sent about their windows: badges, progress, and bounce for attention.</summary>
+    private void UpdateSignals()
+    {
+        _signalsDue = false;
+        var sig = _hub.Signals;
+        if (sig == null) return;
+        var now = DateTime.Now;
+        foreach (var it in _items)
+        {
+            if (it.Deco == null || it.BadgeImg == null || it.ProgTrack == null || it.ProgFill == null || it.AttnDot == null) continue;
+            ImageSource? badge = null;
+            var prog = (kind: TaskSignals.ProgressKind.None, value: 0.0);
+            bool flashing = false;
+            foreach (var w in it.Windows)
+            {
+                if (badge == null && _s.DockBadges) badge = sig.Badge(w.Hwnd);
+                if (prog.kind == TaskSignals.ProgressKind.None && _s.DockProgress) prog = sig.Progress(w.Hwnd);
+                flashing |= sig.IsFlashing(w.Hwnd);
+            }
+            // A new call for attention (not one that's still going on).
+            bool front = _hub.Foreground != null && it.Windows.Any(w => w.Hwnd == _hub.Foreground.Hwnd);
+            if (flashing && !it.WasFlashing && !front)
+            {
+                if (_s.DockBounce && (now - it.AttnStart).TotalSeconds > 30) { it.AttnStart = now; _loop.Kick(); }
+                if (_s.DockAttentionDot) it.Attention = true;
+            }
+            it.WasFlashing = flashing;
+
+            it.BadgeImg.Source = badge;
+            it.BadgeImg.Visibility = badge != null ? Visibility.Visible : Visibility.Collapsed;
+            it.AttnDot.Visibility = it.Attention ? Visibility.Visible : Visibility.Collapsed;
+            Canvas.SetLeft(it.AttnDot, badge != null ? -4 : 42);
+
+            it.ProgTrack.Visibility = prog.kind == TaskSignals.ProgressKind.None ? Visibility.Collapsed : Visibility.Visible;
+            if (prog.kind != it.ProgKind)
+            {
+                it.ProgFill.Background = prog.kind switch
+                {
+                    TaskSignals.ProgressKind.Error => Theme.Brush(Color.FromRgb(0xEF, 0x44, 0x44)),
+                    TaskSignals.ProgressKind.Paused => Theme.Brush(Color.FromRgb(0xFA, 0xCC, 0x15)),
+                    _ => Brushes.White,
+                };
+                if (prog.kind == TaskSignals.ProgressKind.Indeterminate)
+                {
+                    // No amount known: a short piece slides back and forth.
+                    it.ProgFill.Width = 14;
+                    var tr = new TranslateTransform();
+                    it.ProgFill.RenderTransform = tr;
+                    tr.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 26, TimeSpan.FromSeconds(0.9))
+                    { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+                }
+                else it.ProgFill.RenderTransform = Transform.Identity;
+                it.ProgKind = prog.kind;
+            }
+            if (prog.kind is not (TaskSignals.ProgressKind.None or TaskSignals.ProgressKind.Indeterminate))
+                it.ProgFill.Width = Math.Max(3, 40 * prog.value);
+        }
     }
 
     private Item NewItem(Kind kind, string key, string name, PinnedApp? pin, string? exe, string? folder = null)
@@ -551,6 +678,7 @@ internal sealed class Dock : Window
         foreach (var i in _items.Take(sep).Where(i => i.Kind == Kind.App && i.Pin != null)) i.Key = keys[n++];
         _s.Pinned = pins;
         _s.Save();
+        SyncOthers();
         var run = _items.Where(i => i.Key.StartsWith("run:")).Select(i => i.Key[4..]).ToList();
         foreach (var k in _runningOrder) if (!run.Contains(k)) run.Add(k);
         _runningOrder.Clear();
@@ -733,6 +861,7 @@ internal sealed class Dock : Window
                     _s.Save();
                     _itemsKey = "";
                     OnHubChanged();
+                    SyncOthers();
                 });
             }
             if (it.Key.StartsWith("recent:") && it.ExePath is string gone)
@@ -742,6 +871,7 @@ internal sealed class Dock : Window
                     _s.Save();
                     _itemsKey = "";
                     OnHubChanged();
+                    SyncOthers();
                 });
             var target = it.ExePath ?? (it.Pin != null ? Launcher.Target(it.Pin.Path) : null);
             if (target != null && File.Exists(target)) m.Item("Show in File Explorer", MenuIcons.Folder, () => Launcher.ShowInExplorer(target));
@@ -781,6 +911,7 @@ internal sealed class Dock : Window
                     else if (st != null) st.Icon = key;
                     _s.Save();
                     CheckNewest();
+                    SyncOthers(stacks: true);
                 });
             m.Separator();
             m.Caption("Sort by");
@@ -795,7 +926,7 @@ internal sealed class Dock : Window
             if (st != null)
             {
                 m.Separator();
-                m.Item("Remove from Dock", MenuIcons.Close, () => { _s.Stacks.Remove(st); _s.Save(); PinsChanged(); },
+                m.Item("Remove from Dock", MenuIcons.Close, () => { _s.Stacks.Remove(st); _s.Save(); PinsChanged(); SyncOthers(); },
                     note: "The folder itself stays where it is");
             }
         }
@@ -1145,6 +1276,7 @@ internal sealed class Dock : Window
             _s.Save();
             _dropGap.Target = 0; _dropGap.Snap(); // the new stack takes the gap's place
             PinsChanged();
+            SyncOthers();
             e.Effects = DragDropEffects.Link;
             _loop.Kick();
             return;
@@ -1202,7 +1334,7 @@ internal sealed class Dock : Window
     {
         if (_hwnd == IntPtr.Zero) return;
         GetCursorPos(out POINT p);
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         bool atEdge = p.Y >= mon.Bottom - 2 && p.X >= _panelPx.Left - 40 && p.X <= _panelPx.Right + 40 && p.X >= mon.Left && p.X < mon.Right;
         // Still on the dock: over the panel (and the strip below it to the screen edge), or over something the
         // dock draws above it, such as a magnified icon. Not a fixed band above it: leaving the dock upward
@@ -1239,7 +1371,7 @@ internal sealed class Dock : Window
     private bool Covered()
     {
         if (_hub.DesktopInFront) return false;
-        var mon = PrimaryMonitor().rcMonitor;
+        var mon = Mon().rcMonitor;
         int h = (int)((S + 2 * Pad + BottomMargin) * _scale);
         var zone = new RECT(_panelPx.Left, mon.Bottom - h, _panelPx.Right, mon.Bottom);
         if (zone.Width <= 0) return false;
@@ -1382,6 +1514,13 @@ internal sealed class Dock : Window
                 bounce = Math.Abs(Math.Sin(bt * Math.PI * 2.5)) * S * 0.4 * (1 - bt / 1.6);
                 moving = true;
             }
+            // Asking for attention: three tall hops, each a little lower.
+            double at = (now - it.AttnStart).TotalSeconds;
+            if (at < 1.5)
+            {
+                bounce = Math.Max(bounce, Math.Abs(Math.Sin(at * Math.PI * 2)) * S * 0.6 * (1 - at / 2.2));
+                moving = true;
+            }
             it.X = x; it.Size = size;
             // Icons slide to their new places while one is dragged (and just after it's dropped).
             double drawX = x, lift = 0;
@@ -1405,6 +1544,12 @@ internal sealed class Dock : Window
             it.Tile.Width = drawn; it.Tile.Height = drawn;
             it.Tile.Opacity = it == _drag ? 0.9 : it.Key.StartsWith("recent:") ? 0.62 : 1;
             Canvas.SetLeft(it.Dot, drawX + size / 2 - 2); Canvas.SetTop(it.Dot, panelBottom - 5);
+            if (it.Deco != null)
+            {
+                Canvas.SetLeft(it.Deco, drawX - (drawn - size) / 2); Canvas.SetTop(it.Deco, panelBottom - Pad - drawn - bounce - lift - it.Rise.Value);
+                it.Deco.Width = drawn; it.Deco.Height = drawn;
+                it.Deco.Opacity = it.Tile.Opacity;
+            }
             x += size + Gap;
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -48,15 +49,23 @@ public sealed class App : Application
     internal static App Current_ => (App)Current;
 
     private Hub? _hub;
-    private TopBar? _bar;
-    private Dock? _dock;
-    internal Dock? DockWindow => _dock;
+    // One bar and one dock per screen they're set to show on (Settings → Screens). Null id = the main screen.
+    private readonly List<TopBar> _bars = new();
+    private readonly List<Dock> _docks = new();
+    private TopBar? _bar => _bars.FirstOrDefault(b => b.IsMain) ?? _bars.FirstOrDefault();
+    internal Dock? DockWindow => _docks.FirstOrDefault(d => d.IsMain) ?? _docks.FirstOrDefault();
     internal Hub? HubRef => _hub;
+    private HotCorners? _corners;
+
+    /// <summary>Do something to the dock on every screen.</summary>
+    internal void ForDocks(Action<Dock> act) { foreach (var d in _docks.ToList()) act(d); }
+    internal void ForBars(Action<TopBar> act) { foreach (var b in _bars.ToList()) act(b); }
 
     /// <summary>Where cards that come up on their own hang from: under the bar's left pill (screen pixels).</summary>
     internal (int x, int y, double scale) CardAnchor() => _bar?.CardAnchor() ?? (40, 52, 1);
     private TaskbarHider? _hider;
     private bool _startedDark;
+    private string _startedAccentSource = "custom";
     // Windows sends several "settings changed" messages while it switches modes; act once they've settled.
     private readonly DispatcherTimer _themeCheck = new() { Interval = TimeSpan.FromSeconds(1.2) };
 
@@ -79,14 +88,16 @@ public sealed class App : Application
             // The tray goes first: it tells every app to send its icon again, and the bar shouldn't take
             // that announcement for an Explorer restart.
             if (settings.Tray) _hub.Tray = TrayHost.TryStart(settings, Dispatcher);
-            _bar = new TopBar(_hub);
-            _bar.Show();
-            if (settings.ShowDock)
+            if (settings.ShowDock && (settings.DockBadges || settings.DockProgress || settings.DockBounce || settings.DockAttentionDot))
             {
-                _dock = new Dock(_hub);
-                _dock.Show();
+                try { _hub.Signals = new TaskSignals(); }
+                catch (Exception ex) { Log.Write("task signals: " + ex.Message); }
             }
+            ReconcileScreens();
             _hub.Start();
+            _hub.ApplyExtras();
+            _corners = new HotCorners(settings, Dispatcher, () => SearchWindow.Toggle(_hub));
+            _corners.Apply();
         }
         catch (Exception ex)
         {
@@ -110,13 +121,15 @@ public sealed class App : Application
 
         SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
         {
-            _bar?.Reposition();
-            _dock?.Reposition();
+            ReconcileScreens();
+            ForBars(b => { b.RefreshScreen(); b.Reposition(); });
+            ForDocks(d => { d.RefreshScreen(); d.Reposition(); });
         }), DispatcherPriority.Background);
         SystemEvents.SessionEnding += (_, _) => _hider?.Stop();
         // Theme "Automatic": when Windows switches between light and dark, so does BarDock. The colours are
         // set when the bar and dock are made, so it restarts, keeping the Windows taskbar hidden meanwhile.
         _startedDark = settings.Dark;
+        _startedAccentSource = settings.AccentSource;
         _themeCheck.Tick += (_, _) =>
         {
             _themeCheck.Stop();
@@ -124,15 +137,28 @@ public sealed class App : Application
             {
                 Log.Write("windows switched to " + (s.Dark ? "dark" : "light") + " mode");
                 Restart(keepTaskbarHidden: true);
+                return;
+            }
+            // The accent follows Windows' accent or the wallpaper: a new one means fresh colours.
+            // (Only when it already did at start: choosing the source in Settings applies at the next restart.)
+            if (_hub?.Settings is { AccentSource: "windows" or "wallpaper" } a && a.AccentSource == _startedAccentSource
+                && WallpaperAccent.Resolve(a, _hub.Theme.Accent) != _hub.Theme.Accent)
+            {
+                Log.Write("accent changed");
+                Restart(keepTaskbarHidden: true);
             }
         };
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
-            if (e.Category != UserPreferenceCategory.General) return;
+            if (e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Desktop or UserPreferenceCategory.Color)) return;
+            if (e.Category != UserPreferenceCategory.General && _hub?.Settings.AccentSource is not ("windows" or "wallpaper")) return;
             Dispatcher.BeginInvoke(new Action(() => { _themeCheck.Stop(); _themeCheck.Start(); }));
         };
         Log.Write("started " + typeof(App).Assembly.GetName().Version);
         Updater.Start(settings);
+        // The first-run setup, once. People updating see it once too: everything new in it starts off.
+        if (!settings.SetupDone && _hub != null)
+            Dispatcher.BeginInvoke(new Action(() => SettingsWindow.OpenSetup(_hub)), DispatcherPriority.ApplicationIdle);
     }
 
     /// <summary>Explorer was restarted: hide the new taskbar and reserve the top strip again.</summary>
@@ -146,12 +172,63 @@ public sealed class App : Application
             _hider = new TaskbarHider();
             try { _hider.Start(); } catch { }
         }
-        _bar?.ResetAppBar();
+        ForBars(b => b.ResetAppBar());
     }
+
+    /// <summary>The screen ids a bar or dock goes on: null for the main screen, then the other chosen ones.</summary>
+    private static List<string?> Wanted(string mode, List<string> picked)
+    {
+        var res = new List<string?>();
+        if (mode is not ("all" or "pick")) { res.Add(null); return res; }
+        foreach (var sc in Screens.Chosen(mode, picked))
+            res.Add(sc.Primary ? null : sc.Id);
+        return res;
+    }
+
+    /// <summary>Make or close bars and docks so they're on exactly the screens chosen (also after plugging a
+    /// screen in or out). The first bar owns the shortcuts.</summary>
+    internal void ReconcileScreens()
+    {
+        if (_hub == null) return;
+        var s = _hub.Settings;
+        var barIds = Wanted(s.BarScreens, s.BarScreenIds);
+        foreach (var b in _bars.Where(b => !barIds.Contains(b.ScreenId)).ToList()) { _bars.Remove(b); b.Close(); }
+        foreach (var id in barIds.Where(id => _bars.All(b => b.ScreenId != id)))
+        {
+            var b = new TopBar(_hub, id);
+            _bars.Add(b);
+            b.Show();
+        }
+        var owner = _bar;
+        foreach (var b in _bars) b.OwnsShortcuts = b == owner;
+        owner?.ApplyShortcuts();
+
+        var dockIds = s.ShowDock ? Wanted(s.DockScreens, s.DockScreenIds) : new List<string?>();
+        foreach (var d in _docks.Where(d => !dockIds.Contains(d.ScreenId)).ToList()) { _docks.Remove(d); d.Close(); }
+        foreach (var id in dockIds.Where(id => _docks.All(d => d.ScreenId != id)))
+        {
+            var d = new Dock(_hub, id);
+            _docks.Add(d);
+            d.Show();
+        }
+    }
+
+    /// <summary>Hide every bar (the shortcut), or bring them back.</summary>
+    internal void SetBarsHidden(bool hidden)
+    {
+        if (_hub == null) return;
+        _hub.Settings.BarHidden = hidden;
+        _hub.Settings.Save();
+        ForBars(b => b.SetHidden(hidden));
+    }
+
+    internal void ApplyCorners() => _corners?.Apply();
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _corners?.Dispose();
         _hub?.Tray?.Dispose();
+        _hub?.Signals?.Dispose();   // after the tray, or Explorer's taskbar stops getting progress and badges
         _hider?.Stop();
         _hub?.Dispose();
         base.OnExit(e);
@@ -163,10 +240,12 @@ public sealed class App : Application
     /// </param>
     internal void Quit(bool keepTaskbarHidden = false)
     {
-        _bar?.Close();
-        _dock?.Close();
+        ForBars(b => b.Close());
+        ForDocks(d => d.Close());
+        _corners?.Dispose();
         _hub?.Tray?.Dispose();
-        if (_hub != null) _hub.Tray = null;
+        _hub?.Signals?.Dispose();
+        if (_hub != null) { _hub.Tray = null; _hub.Signals = null; }
         if (!keepTaskbarHidden) _hider?.Stop();
         _hider = null;
         Shutdown();
@@ -222,7 +301,7 @@ public sealed class App : Application
             m.Toggle("Magnify dock icons", MenuIcons.Magnify, s.DockMagnify, on => { s.DockMagnify = on; s.Save(); });
             m.Caption("Hide the dock");
             foreach (var (key, label) in new[] { ("dodge", "When a window covers it"), ("always", "Always (push to the bottom edge)"), ("never", "Never") })
-                m.Radio(label, s.DockHide == key, () => { s.DockHide = key; s.Save(); Current_._dock?.SettingsChanged(); });
+                m.Radio(label, s.DockHide == key, () => { s.DockHide = key; s.Save(); Current_.ForDocks(d => d.SettingsChanged()); });
         }
         m.Toggle("Background apps in the bar", MenuIcons.Tray, s.Tray, on =>
         {
