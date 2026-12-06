@@ -187,8 +187,9 @@ internal sealed partial class TopBar : Window
 
         // ── Right pill: notifications · network · volume · battery · search ──
         var bell = Ui.Button(Icons.Line(Icons.Bell, 16, _fg), _t, () => SendKeys(VK_LWIN, 0x4E), "Notifications (Win+N)");
-        _netBtn = Ui.Button(_netIcon, _t, () => SendKeys(VK_LWIN, 0x41), "Quick settings (Win+A)");
-        _volBtn = Ui.Button(_volIcon, _t, () => SendKeys(VK_LWIN, 0x41), "Volume: scroll to change");
+        // With BarDock's Control Center on, these open it (the network icon on the Wi-Fi list); otherwise Windows' quick settings.
+        _netBtn = Ui.Button(_netIcon, _t, () => QuickSettings(wifiList: true), "Network");
+        _volBtn = Ui.Button(_volIcon, _t, () => QuickSettings(wifiList: false), "Volume: scroll to change");
         _volBtn.MouseWheel += (_, e) => { NudgeVolume(e.Delta > 0 ? 2 : -2); e.Handled = true; };
         _batText = Ui.Text("", _fg, 12);
         _batText.Margin = new Thickness(5, 0, 0, 0);

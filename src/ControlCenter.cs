@@ -146,13 +146,15 @@ internal sealed partial class ControlCenter
     public event Action? Closed;
 
     /// <summary>Open the card under the bar, its right edge at <paramref name="rightPx"/> (screen pixels).</summary>
-    public static GlassMenu Show(Hub hub, bool blur, int rightPx, int topPx, double scale)
+    /// <param name="wifiList">Open on the Wi-Fi networks (the bar's network icon), when the lists are on.</param>
+    public static GlassMenu Show(Hub hub, bool blur, int rightPx, int topPx, double scale, bool wifiList = false)
     {
         var c = new ControlCenter(hub, blur);
         Open_ = c;
         c._m.Open(rightPx, topPx, above: false, scale, alignRight: true);
         c._timer.Start();
         c.Refresh();
+        if (wifiList && hub.Settings.ControlCenterLists) c.OpenWifiList();
         return c._m;
     }
 
@@ -231,6 +233,7 @@ internal sealed partial class ControlCenter
             _lastWifi = wifi; _lastBt = bt; _lastSsid = r.Ssid;
             ShowWifi(wifi, r.Ssid);
             ShowSimple(_bt, bt);
+            PaintSwitch(); // an open list's own switch follows too
             _lastDark = r.Dark; ShowBool(_dark, r.Dark);
             _lastNight = r.Night; ShowNight(r.Night);
 

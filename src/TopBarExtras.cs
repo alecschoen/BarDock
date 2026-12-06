@@ -70,11 +70,7 @@ internal sealed partial class TopBar
             _extrasRight.Children.Add(pill);
         }
         if (_s.ControlCenter)
-        {
-            _extrasRight.Children.Add(Ui.Button(ControlCenter.BarIcon(_t), _t, () =>
-                ToggleCard(() => ControlCenter.Open_ != null, () => ControlCenter.Open_?.Close(), () => ControlCenter.ClosedAt,
-                    (right, top) => ControlCenter.Show(_hub, _s.Blur, right, top, _scale)), "Control Center"));
-        }
+            _extrasRight.Children.Add(Ui.Button(ControlCenter.BarIcon(_t), _t, () => ToggleControlCenter(false), "Control Center"));
 
         if (_appRow != null) _appRow.Cursor = Cursors.Arrow;
         if (!_s.ExplorerActions) { _explorerTimer.Stop(); _explorerRow.Visibility = Visibility.Collapsed; _explorerHwnd = IntPtr.Zero; }
@@ -100,6 +96,17 @@ internal sealed partial class TopBar
     }
 
     /// <summary>Open one of the cards that hang under the right end of the bar, or close it if it's open.</summary>
+    private void ToggleControlCenter(bool wifiList) =>
+        ToggleCard(() => ControlCenter.Open_ != null, () => ControlCenter.Open_?.Close(), () => ControlCenter.ClosedAt,
+            (right, top) => ControlCenter.Show(_hub, _s.Blur, right, top, _scale, wifiList));
+
+    /// <summary>The network and volume icons: BarDock's Control Center when it's on, else Windows' quick settings (Win+A).</summary>
+    private void QuickSettings(bool wifiList)
+    {
+        if (_s.ControlCenter) ToggleControlCenter(wifiList);
+        else SendKeys(VK_LWIN, 0x41);
+    }
+
     private void ToggleCard(Func<bool> isOpen, Action close, Func<DateTime> closedAt, Func<int, int, Window> show)
     {
         if (_hwnd == IntPtr.Zero) return;
