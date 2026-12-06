@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.1
+
+- **Bluetooth shows your connected devices again:** on some PCs Windows
+  takes a long time to list paired devices, so the Control Center's
+  Bluetooth list stayed on "…" and the Bluetooth row said only "On". The
+  list now appears straight away, and a device that connects or
+  disconnects shows within a few seconds.
+
 ## 0.13
 
 **Glass style**

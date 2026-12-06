@@ -465,7 +465,8 @@ internal sealed partial class ControlCenter
         try
         {
             var list = await BtDevices.PairedAsync();
-            if (_pageKind != PageKind.Bluetooth) return;
+            // No answer yet: the list keeps what it showed, and the next tick asks again.
+            if (_pageKind != PageKind.Bluetooth || list == null) return;
             _paired = _lastPaired = list;
             _pairedRead = true;
             KnowConnected();

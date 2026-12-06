@@ -156,8 +156,8 @@ internal static class BtDevices
     private static string Aqs(string proto, bool paired) =>
         $"System.Devices.Aep.ProtocolId:=\"{proto}\" AND System.Devices.Aep.IsPaired:=System.StructuredQueryType.Boolean#{(paired ? "True" : "False")}";
 
-    /// <summary>The paired devices, connected ones first.</summary>
-    public static async Task<List<Device>> PairedAsync()
+    /// <summary>The paired devices, connected ones first; null when Windows didn't say in time.</summary>
+    public static async Task<List<Device>?> PairedAsync()
     {
         if (WifiNetworks.Fake) return FakePaired();
         var found = new List<Device>();
@@ -167,22 +167,16 @@ internal static class BtDevices
             // disconnected device's endpoint never returns, so it gets a few seconds; without it the devices are
             // still listed (the ones it knew from an earlier look keep their Connect button).
             var audioTask = BtAudio.ContainersAsync();
-            var lists = new List<DeviceInformationCollection>();
-            foreach (var proto in new[] { ClassicProto, LeProto })
-            {
-                var all = await Within(DeviceInformation.FindAllAsync(Aqs(proto, true), Props, DeviceInformationKind.AssociationEndpoint).AsTask(),
-                    TimeSpan.FromSeconds(8), "bluetooth paired " + (proto == ClassicProto ? "classic" : "low energy"));
-                if (all != null) lists.Add(all);
-            }
+            var all = await PairedWatch.ReadAsync(TimeSpan.FromSeconds(8), "bluetooth paired");
+            if (all == null) return null;
             var audio = await Within(audioTask, TimeSpan.FromSeconds(4), "bluetooth audio lookup") ?? BtAudio.LastKnown;
-            foreach (var all in lists)
-                foreach (var d in all)
-                {
-                    if (string.IsNullOrWhiteSpace(d.Name)) continue;
-                    var cid = Get<Guid?>(d, ContainerKey) ?? Guid.Empty;
-                    bool conn = Get<bool?>(d, IsConnected) == true;
-                    found.Add(new Device(d.Id, d.Name, conn, null, KindOf(d), cid, cid != Guid.Empty && audio.Contains(cid)));
-                }
+            foreach (var d in all)
+            {
+                if (string.IsNullOrWhiteSpace(d.Name)) continue;
+                var cid = Get<Guid?>(d, ContainerKey) ?? Guid.Empty;
+                bool conn = Get<bool?>(d, IsConnected) == true;
+                found.Add(new Device(d.Id, d.Name, conn, null, KindOf(d), cid, cid != Guid.Empty && audio.Contains(cid)));
+            }
             // A device that speaks both kinds of Bluetooth shows up twice: keep one, connected if either is.
             var list = found.GroupBy(d => d.Container == Guid.Empty ? (object)d.Id : d.Container)
                 .Select(g => g.OrderByDescending(d => d.Connected).First() with { Connected = g.Any(d => d.Connected), CanSwitch = g.Any(d => d.CanSwitch) })
@@ -208,22 +202,103 @@ internal static class BtDevices
         if (WifiNetworks.Fake) return FakePaired().Where(d => d.Connected).OrderByDescending(d => d.Kind == Kind.Audio).Select(d => d.Name).ToList();
         try
         {
-            var found = new List<(string Name, bool Audio)>();
-            foreach (var proto in new[] { ClassicProto, LeProto })
-            {
-                var all = await Within(DeviceInformation.FindAllAsync(
-                        Aqs(proto, true) + $" AND {IsConnected}:=System.StructuredQueryType.Boolean#True", Props, DeviceInformationKind.AssociationEndpoint).AsTask(),
-                    TimeSpan.FromSeconds(4), "bluetooth connected names");
-                if (all == null) return null;
-                foreach (var d in all)
-                    if (!string.IsNullOrWhiteSpace(d.Name) && Get<bool?>(d, IsConnected) == true) found.Add((d.Name, KindOf(d) == Kind.Audio));
-            }
-            return found.OrderByDescending(f => f.Audio).Select(f => f.Name).Distinct().ToList();
+            var all = await PairedWatch.ReadAsync(TimeSpan.FromSeconds(4), "bluetooth connected names");
+            return all?.Where(d => !string.IsNullOrWhiteSpace(d.Name) && Get<bool?>(d, IsConnected) == true)
+                .OrderByDescending(d => KindOf(d) == Kind.Audio).Select(d => d.Name).Distinct().ToList();
         }
         catch (Exception ex)
         {
             SystemControls.LogOnce("bluetooth connected names", ex);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The paired devices, as watchers report them. What Windows already knows arrives at once, where FindAllAsync
+    /// waits for the whole look to finish, and on some PCs that look (a scan of the air around) takes longer than
+    /// anyone waits. The watchers keep running while the Control Center reads them, so a device that connects or
+    /// disconnects shows straight away, and stop half a minute after the last read.
+    /// </summary>
+    private static class PairedWatch
+    {
+        private static readonly object Gate = new();
+        private static readonly Dictionary<string, DeviceInformation> Found = new();
+        private static readonly List<DeviceWatcher> Watchers = new();
+        private static TaskCompletionSource<bool> _ready = NewReady();
+        private static Timer? _settle, _idle;
+        private static int _generation, _completed;
+
+        private static TaskCompletionSource<bool> NewReady() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>The paired devices now, or null when the first report took longer than <paramref name="limit"/>.</summary>
+        public static async Task<List<DeviceInformation>?> ReadAsync(TimeSpan limit, string what)
+        {
+            Task ready;
+            lock (Gate)
+            {
+                if (Watchers.Count == 0 || Watchers.Any(w => w.Status is DeviceWatcherStatus.Aborted or DeviceWatcherStatus.Stopped)) Start();
+                _idle ??= new Timer(_ => Stop());
+                _idle.Change(TimeSpan.FromSeconds(30), Timeout.InfiniteTimeSpan);
+                ready = _ready.Task;
+            }
+            if (await Task.WhenAny(ready, Task.Delay(limit)) != ready)
+            {
+                SystemControls.LogOnce(what, new TimeoutException($"no answer after {limit.TotalSeconds:0} s"));
+                return null;
+            }
+            lock (Gate) return Found.Values.ToList();
+        }
+
+        /// <summary>Start both watchers afresh (under the lock). The first report counts as done when both say
+        /// they've listed everything, or once nothing new has come for a moment and a half.</summary>
+        private static void Start()
+        {
+            StopWatchers();
+            int gen = ++_generation;
+            Found.Clear();
+            _completed = 0;
+            if (_ready.Task.IsCompleted) _ready = NewReady();
+            _settle ??= new Timer(_ => { lock (Gate) _ready.TrySetResult(true); });
+            _settle.Change(1500, Timeout.Infinite);
+            try
+            {
+                foreach (var proto in new[] { ClassicProto, LeProto })
+                {
+                    var w = DeviceInformation.CreateWatcher(Aqs(proto, true), Props, DeviceInformationKind.AssociationEndpoint);
+                    w.Added += (_, d) =>
+                    {
+                        lock (Gate)
+                        {
+                            if (gen != _generation) return;
+                            Found[d.Id] = d;
+                            if (!_ready.Task.IsCompleted) _settle.Change(1500, Timeout.Infinite);
+                        }
+                    };
+                    w.Updated += (_, u) => { lock (Gate) if (gen == _generation && Found.TryGetValue(u.Id, out var d)) d.Update(u); };
+                    w.Removed += (_, u) => { lock (Gate) if (gen == _generation) Found.Remove(u.Id); };
+                    w.EnumerationCompleted += (_, _) => { lock (Gate) if (gen == _generation && ++_completed == 2) _ready.TrySetResult(true); };
+                    Watchers.Add(w);
+                    w.Start();
+                }
+            }
+            catch (Exception ex)
+            {
+                SystemControls.LogOnce("bluetooth paired watch", ex);
+                _ready.TrySetResult(true);
+            }
+        }
+
+        private static void Stop() { lock (Gate) StopWatchers(); }
+
+        private static void StopWatchers()
+        {
+            foreach (var w in Watchers)
+            {
+                try { if (w.Status is DeviceWatcherStatus.Started or DeviceWatcherStatus.EnumerationCompleted) w.Stop(); }
+                catch { }
+            }
+            Watchers.Clear();
+            _generation++;
         }
     }
 

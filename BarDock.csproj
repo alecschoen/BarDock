@@ -15,7 +15,7 @@
     <ApplicationIcon>assets\BarDock.ico</ApplicationIcon>
     <AssemblyName>BarDock</AssemblyName>
     <RootNamespace>BarDock</RootNamespace>
-    <Version>0.13.0</Version>
+    <Version>0.13.1</Version>
     <!-- Built-in COM interop is used for Core Audio and shell icons -->
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <!-- WPF app: the Windows Forms DPI advice does not apply -->
