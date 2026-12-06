@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10
 
 - **Stacks open as a Fan, a Grid or a List.** Grid shows the whole folder as
   big icons and goes into subfolders in place; List is a menu with names and
@@ -22,7 +22,6 @@
 - **The music stays up between songs.** Skipping to the next song no longer
   drops the island back to the clock for a moment; the cover doesn't flash
   either.
-
 - **Updates itself.** Once a day BarDock asks GitHub for the newest release
   and, if it's newer, offers it in a card under the bar (Update and restart,
   What's new, Later). Updating downloads the matching zip, checks its SHA-256,
