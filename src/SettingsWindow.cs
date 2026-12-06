@@ -235,7 +235,13 @@ internal sealed class SettingsWindow : Window
             case "dock":
                 Add(Toggle("Show the dock", null, _s.ShowDock, on => _s.ShowDock = on));
                 Add(Row("Icon size", null, SizeSlider()));
-                Add(Toggle("Magnify icons under the mouse", "When off, icons rise in a gentle wave instead", _s.DockMagnify, on => _s.DockMagnify = on));
+                Add(Toggle("Magnify icons under the mouse", "When off, icons answer the mouse with the motion below", _s.DockMagnify, on => _s.DockMagnify = on));
+                Add(Row("Motion without magnify", _s.DockMotion switch
+                {
+                    "lift" => "Only the icon under the mouse lifts",
+                    "springy" => "The icon under the mouse grows a little and springs back",
+                    _ => "Icons rise in a soft hill around the mouse",
+                }, Segments(new[] { ("wave", "Wave"), ("lift", "Lift"), ("springy", "Springy") }, _s.DockMotion, k => _s.DockMotion = k)));
                 Add(Row("Hide the dock", null, Segments(new[] { ("dodge", "When covered"), ("always", "Always"), ("never", "Never") }, _s.DockHide, k =>
                 {
                     _s.DockHide = k;
@@ -247,6 +253,16 @@ internal sealed class SettingsWindow : Window
                     App.Current_.DockWindow?.PinsChanged();
                 }));
                 Add(Toggle("Window previews on hover", null, _s.DockPreviews, on => _s.DockPreviews = on));
+                Add(Toggle("Only this desktop’s windows", "With several virtual desktops, the dock shows the apps open on the one you’re on", _s.DockThisDesktop, on =>
+                {
+                    _s.DockThisDesktop = on;
+                    App.Current_.DockWindow?.PinsChanged();
+                }));
+                Add(Toggle("Recent apps", "The last 3 apps you closed, after a divider, a little faded", _s.DockRecent, on =>
+                {
+                    _s.DockRecent = on;
+                    App.Current_.DockWindow?.PinsChanged();
+                }));
                 Add(Row("Downloads opens as", "Fan: the newest files in a curve. Grid: the whole folder as icons. List: a menu, with subfolders beside it", Segments(ViewOptions, _s.DownloadsView, k => _s.DownloadsView = k)));
                 Add(Row("Downloads icon", "The folder, or its newest file on a little pile", Segments(IconOptions, _s.DownloadsIcon, k =>
                 {

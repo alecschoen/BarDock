@@ -40,8 +40,16 @@ internal sealed class Settings
     public string DockHide { get; set; } = "dodge";        // dodge | always | never
     public int DockIconSize { get; set; } = 48;
     public bool DockMagnify { get; set; } = true;
+    /// <summary>How icons answer the mouse when magnify is off: wave | lift | springy.</summary>
+    public string DockMotion { get; set; } = "wave";
     public bool DockShowRunning { get; set; } = true;
     public bool DockPreviews { get; set; } = true;
+    /// <summary>Only the windows on the virtual desktop you're on count as open in the dock.</summary>
+    public bool DockThisDesktop { get; set; } = false;
+    /// <summary>Show the last few apps you closed (that aren't pinned) after a divider.</summary>
+    public bool DockRecent { get; set; } = false;
+    /// <summary>Those apps, newest first (at most 3).</summary>
+    public List<PinnedApp> RecentApps { get; set; } = new();
     public string DownloadsSort { get; set; } = "date";   // date | name | kind
     /// <summary>How Downloads opens: fan | grid | list.</summary>
     public string DownloadsView { get; set; } = "fan";

@@ -43,6 +43,8 @@ internal sealed class Dock : Window
         /// <summary>How far the icon rises in the wave that follows the mouse when magnify is off (in DIPs).</summary>
         public readonly Smooth Rise = new(0, 16);
         public DateTime BounceStart = DateTime.MinValue;
+        /// <summary>The "springy" motion: how big the icon is drawn (1 = its size) and how fast that's changing.</summary>
+        public double Spring = 1, SpringV;
         public double X, Size, Center;
         /// <summary>Where the icon is drawn while things slide around during a drag (X is its slot).</summary>
         public readonly Smooth DrawX = new(0, 20);
@@ -273,6 +275,7 @@ internal sealed class Dock : Window
         // Don't reshuffle the icons under a drag; catch up when it ends.
         if (_drag != null) return;
         var windows = _hub.Windows;
+        if (_s.DockThisDesktop) windows = windows.Where(w => VirtualDesktop.IsOnCurrent(w.Hwnd)).ToList();
         var pins = _s.Pinned;
         var list = new List<(Kind kind, string key, string name, PinnedApp? pin, string? exe, List<AppWindow> wins)>();
         var claimed = new HashSet<AppWindow>();
@@ -295,6 +298,19 @@ internal sealed class Dock : Window
                 var wins = groups[k];
                 if (!sep) { list.Add((Kind.Separator, "sep1", "", null, null, new())); sep = true; }
                 list.Add((Kind.App, "run:" + k, WindowTracker.DisplayName(wins[0]), null, wins[0].ExePath, wins));
+            }
+        }
+        if (_s.DockRecent)
+        {
+            // All desktops' windows: switching desktops doesn't close anything.
+            TrackRecent(_hub.Windows, claimed);
+            var open = _hub.Windows.Select(w => w.ExePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var pinned = pins.Select(p => Launcher.Target(p.Path) ?? p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool sep = false;
+            foreach (var r in _s.RecentApps.Where(r => !open.Contains(r.Path) && !pinned.Contains(r.Path)).Take(3))
+            {
+                if (!sep) { list.Add((Kind.Separator, "sep3", "", null, null, new())); sep = true; }
+                list.Add((Kind.App, "recent:" + r.Path.ToLowerInvariant(), r.Name, null, r.Path, new()));
             }
         }
         list.Add((Kind.Separator, "sep2", "", null, null, new()));
@@ -341,6 +357,35 @@ internal sealed class Dock : Window
             if (!_items.Contains(_previewItem) || _previewItem.Windows.Count == 0) HidePreview();
             else ShowPreview(_previewItem, onlyIfChanged: true);
         }
+    }
+
+    private Dictionary<string, (string name, string exe)>? _lastOpen;
+
+    /// <summary>Notice apps that were open (and not pinned) and now aren't: they go to the front of the recent list.</summary>
+    private void TrackRecent(List<AppWindow> windows, HashSet<AppWindow> claimed)
+    {
+        var now = new Dictionary<string, (string name, string exe)>();
+        foreach (var w in windows)
+            if (!claimed.Contains(w) && !now.ContainsKey(w.AppKey)) now[w.AppKey] = (WindowTracker.DisplayName(w), w.ExePath);
+        if (_lastOpen != null)
+        {
+            bool changed = false;
+            foreach (var (key, (name, exe)) in _lastOpen)
+            {
+                if (now.ContainsKey(key) || string.IsNullOrEmpty(exe) || !File.Exists(exe)) continue;
+                // Store apps can't be started from their exe; they'd need their app id.
+                if (exe.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase)) continue;
+                _s.RecentApps.RemoveAll(r => string.Equals(r.Path, exe, StringComparison.OrdinalIgnoreCase));
+                _s.RecentApps.Insert(0, new PinnedApp { Name = name, Path = exe });
+                changed = true;
+            }
+            if (changed)
+            {
+                if (_s.RecentApps.Count > 3) _s.RecentApps.RemoveRange(3, _s.RecentApps.Count - 3);
+                _s.Save();
+            }
+        }
+        _lastOpen = now;
     }
 
     private Item NewItem(Kind kind, string key, string name, PinnedApp? pin, string? exe, string? folder = null)
@@ -690,6 +735,14 @@ internal sealed class Dock : Window
                     OnHubChanged();
                 });
             }
+            if (it.Key.StartsWith("recent:") && it.ExePath is string gone)
+                m.Item("Remove from recent apps", MenuIcons.Close, () =>
+                {
+                    _s.RecentApps.RemoveAll(r => string.Equals(r.Path, gone, StringComparison.OrdinalIgnoreCase));
+                    _s.Save();
+                    _itemsKey = "";
+                    OnHubChanged();
+                });
             var target = it.ExePath ?? (it.Pin != null ? Launcher.Target(it.Pin.Path) : null);
             if (target != null && File.Exists(target)) m.Item("Show in File Explorer", MenuIcons.Folder, () => Launcher.ShowInExplorer(target));
             if (n > 0)
@@ -1244,10 +1297,13 @@ internal sealed class Dock : Window
         bool hovering = near && _s.DockMagnify;
         // With magnify off the icons keep their size; instead a gentle wave follows the mouse: the icon under
         // it rises most and its neighbours a little, so nothing shifts sideways.
+        // Or, picked in Settings, "lift" (only the icon under the mouse rises) or "springy" (it grows a little,
+        // overshoots and settles).
         bool wave = near && !_s.DockMagnify && _drag == null;
+        string motion = _s.DockMotion;
         foreach (var it in _items)
         {
-            double target = 1, rise = 0;
+            double target = 1, rise = 0, spring = 1;
             if (it.Kind != Kind.Separator)
             {
                 double d = Math.Abs(mouseX - it.Center);
@@ -1258,15 +1314,27 @@ internal sealed class Dock : Window
                 }
                 else if (wave)
                 {
-                    double r = d / (S * 1.05);
-                    rise = S * 0.2 * Math.Exp(-r * r);
-                    if (rise < 0.3) rise = 0;
+                    bool under = d <= (S + Gap) / 2;
+                    if (motion == "lift") rise = under ? S * 0.24 : 0;
+                    else if (motion == "springy") spring = under ? 1.2 : 1;
+                    else
+                    {
+                        double r = d / (S * 1.05);
+                        rise = S * 0.2 * Math.Exp(-r * r);
+                        if (rise < 0.3) rise = 0;
+                    }
                 }
             }
             it.Scale.Target = target;
             moving |= it.Scale.Step(dt);
             it.Rise.Target = rise;
             moving |= it.Rise.Step(dt);
+            // A lightly damped spring, so it bounces past its size once before settling.
+            double h = Math.Min(dt, 1 / 30.0);
+            it.SpringV += (260 * (spring - it.Spring) - 13 * it.SpringV) * h;
+            it.Spring += it.SpringV * h;
+            if (Math.Abs(spring - it.Spring) < 0.001 && Math.Abs(it.SpringV) < 0.01) { it.Spring = spring; it.SpringV = 0; }
+            else moving = true;
         }
 
         // Room for folders about to be dropped as a stack.
@@ -1331,9 +1399,11 @@ internal sealed class Dock : Window
             }
             else it.DrawX.Value = it.DrawX.Target = x;
             it.Placed = true;
-            Canvas.SetLeft(it.Tile, drawX); Canvas.SetTop(it.Tile, panelBottom - Pad - size - bounce - lift - it.Rise.Value);
-            it.Tile.Width = size; it.Tile.Height = size;
-            it.Tile.Opacity = it == _drag ? 0.9 : 1;
+            // The springy motion draws the icon bigger around its middle without moving its neighbours.
+            double drawn = size * it.Spring;
+            Canvas.SetLeft(it.Tile, drawX - (drawn - size) / 2); Canvas.SetTop(it.Tile, panelBottom - Pad - drawn - bounce - lift - it.Rise.Value);
+            it.Tile.Width = drawn; it.Tile.Height = drawn;
+            it.Tile.Opacity = it == _drag ? 0.9 : it.Key.StartsWith("recent:") ? 0.62 : 1;
             Canvas.SetLeft(it.Dot, drawX + size / 2 - 2); Canvas.SetTop(it.Dot, panelBottom - 5);
             x += size + Gap;
         }
