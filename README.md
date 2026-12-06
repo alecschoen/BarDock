@@ -153,11 +153,38 @@ remove one.
 - Start with Windows
 - Updates itself from GitHub releases, after asking (you can turn this off)
 - A settings window with a live preview, plus a plain JSON settings file
+- A setup window on first start, and an installer (the zips still work too)
+
+Extras, each off until you turn it on (in the setup window or Settings),
+and costing nothing while off:
+
+- Top bar: search for apps, files, settings and sums; a calendar from the
+  clock (with events from calendar links you add); weather; a Control Center
+  card (Wi-Fi, Bluetooth, dark mode, night light, brightness, sound output);
+  CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
+  Klipper, OctoPrint); File Explorer buttons; window tabs; an app menu; a
+  shortcut to hide the bar
+- Dock: badges and progress bars, a bounce and an orange dot when an app needs
+  you, Lift and Springy motions, recent apps, only this desktop's windows,
+  stacks that show their newest file
+- The bar and the dock on the main screen, every screen or the ones you pick;
+  hot corners; the accent colour from Windows or the wallpaper
 
 ## Privacy
 
-- Everything happens on your PC. The only thing BarDock sends over the
-  network is the update check below: no analytics, no crash reporter.
+- Everything happens on your PC: no analytics, no crash reporter. Out of
+  the box, the only thing BarDock sends over the network is the update check
+  below. Some extras connect when you turn them on, and only then:
+  - **Weather** asks [Open-Meteo](https://open-meteo.com) for the forecast
+    (and, while you search for a place, for its name). Only the place's
+    coordinates are sent. With **current location**, Windows asks whether
+    BarDock may use it.
+  - **Calendar** downloads the calendar links you add, from wherever they
+    point. The links are stored encrypted for your Windows account.
+  - **3D printer** talks to the printer on your own network. Its access code
+    or API key is stored encrypted for your Windows account.
+  - **Search** looks through the Start menu and Windows' own search index on
+    your PC.
 - Once a day it asks GitHub for the newest BarDock release. The request
   carries BarDock's version and nothing about you. Turn it off with
   **Settings → General → Check for updates**.
@@ -170,20 +197,31 @@ remove one.
 
 - Windows 11 (x64). It may run on recent Windows 10, but is built and tested
   on 11.
-- The full download includes .NET. The small one needs the free
-  [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0);
-  Windows offers to download it the first time you start BarDock.exe.
+- The installer and the small zip need the free
+  [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0).
+  The installer fetches it if it's missing; with the small zip, Windows offers
+  to download it the first time you start BarDock.exe. The full zip includes
+  .NET.
 - To build: the .NET 10 SDK, on Windows or Linux.
 
 ## Getting it
 
-Download a zip from [Releases](../../releases), or build it yourself (below).
+Download it from [Releases](../../releases), or build it yourself (below).
+
+**The installer**, `BarDock-<version>-setup.exe`, installs BarDock for your
+account only, without admin, in `%LOCALAPPDATA%\Programs\BarDock`. It adds
+BarDock to Start, can start it when you sign in, and fetches .NET if it's
+missing (Windows asks permission for that). Uninstall it from Windows'
+**Settings → Apps**; your settings stay.
+
+**Or a zip**, if you'd rather not install:
 
 1. Unzip it anywhere, for example `C:\Tools\BarDock\`.
-2. Double-click `BarDock.exe`. BarDock isn't signed, so SmartScreen may warn
-   you: click **More info → Run anyway**.
-3. The taskbar disappears. The bar appears at the top and the dock at the
-   bottom.
+2. Double-click `BarDock.exe`.
+
+BarDock isn't signed, so SmartScreen may warn you either way: click **More
+info → Run anyway**. The taskbar disappears, the bar appears at the top and
+the dock at the bottom, and a short setup window lets you pick the extras.
 
 ### Updates
 
@@ -192,7 +230,8 @@ When a new release is out, a small card under the bar offers it:
 keyboard from what you're doing, and clicking anywhere else puts it away. The
 bar's menu and **Settings → General** keep offering it until you update.
 
-Updating downloads the same kind of zip you have (full or small), checks it
+Updating downloads the same kind of zip you have (full or small; installed
+copies take the small one), checks it
 against the release's SHA-256 list, swaps the exe and restarts BarDock. Keep
 BarDock in a folder you can write to; in a read-only folder such as
 `C:\Program Files` it opens the download page instead.
@@ -206,9 +245,9 @@ the taskbar back. If the bar is gone but the taskbar is still hidden, run
 ## Building
 
 ```bash
-Scripts/build.sh          # both versions
-Scripts/build.sh full     # self-contained, includes .NET (~75 MB)
-Scripts/build.sh small    # needs the .NET 10 Desktop Runtime (~7 MB)
+Scripts/build.sh          # both zips and the installer
+Scripts/build.sh full     # self-contained, includes .NET (~75 MB zipped)
+Scripts/build.sh small    # needs the .NET 10 Desktop Runtime (~8 MB zipped), and the installer
 ```
 
 The zips land in `dist/` as `BarDock-<version>.zip` and
@@ -216,11 +255,16 @@ The zips land in `dist/` as `BarDock-<version>.zip` and
 `BarDock.csproj`. Each zip holds `BarDock/BarDock.exe` and this README.
 The script also writes `BarDock-<version>-SHA256SUMS.txt`.
 
-To publish a release, tag it `v<version>` and upload all three files. The
+The installer, `BarDock-<version>-setup.exe`, is built from
+`installer/BarDock.iss` by `Scripts/installer.sh`, which runs Inno Setup
+under Wine on Linux (in its own Wine prefix; the first run downloads Inno
+Setup and checks its SHA-256). See [installer/README.md](installer/README.md).
+
+To publish a release, tag it `v<version>` and upload all four files. The
 updater refuses a release without the checksum file:
 
 ```bash
-gh release create v0.10 dist/BarDock-0.10.zip dist/BarDock-0.10-small.zip dist/BarDock-0.10-SHA256SUMS.txt
+gh release create v0.11 dist/BarDock-0.11.zip dist/BarDock-0.11-small.zip dist/BarDock-0.11-setup.exe dist/BarDock-0.11-SHA256SUMS.txt
 ```
 
 To build by hand instead:
@@ -261,6 +305,10 @@ choose **Restart BarDock** from the bar's menu.
 | `trayOrder` | the order of the other icons in the Background apps card |
 | `checkForUpdates` | look for a new version once a day (`true` / `false`) |
 
+The extras have their own keys (`weather`, `calendar`, `search`,
+`barScreens`, `cornerTopLeft`…); the settings window and the setup window set
+them all.
+
 `path` in a pin can be an `.exe`, a `.lnk` shortcut, a folder,
 `shell:AppsFolder\<app id>` for Store apps, or a URI such as `ms-settings:`.
 `match` is the exe name of the app's windows when it differs from `path`;
@@ -299,13 +347,30 @@ src/
   Backdrop.cs, Native.cs    blur and Win32 calls
   MouseHook.cs              clicks outside BarDock's windows
   Updater.cs                checks GitHub releases, downloads, swaps the exe
-Scripts/build.sh            builds and zips both versions
+  SetupPages.cs             the first-run setup window
+  SettingsExtras.cs         settings for the extras, screens and hot corners
+  Screens.cs                which screens get a bar and a dock
+  HotCorners.cs, Hotkeys.cs hot corners and keyboard shortcuts
+  TopBarExtras.cs           window tabs, app menu, Explorer buttons in the bar
+  ExplorerActions.cs        File Explorer's current folder and its buttons
+  Search.cs, SearchSources.cs, Calc.cs   search, its sources, and sums
+  CalendarCard.cs, CalendarFeed.cs       the calendar and calendar links
+  Weather.cs, WeatherCard.cs             Open-Meteo forecast and its card
+  ControlCenter.cs, SystemControls.cs    Control Center and what it switches
+  SysMonitor.cs             CPU, memory and network speed
+  Printer.cs                3D printers (Bambu Lab, Moonraker, OctoPrint)
+  TaskSignals.cs            badges, progress and attention from apps
+  WallpaperAccent.cs        the accent colour from the wallpaper
+Scripts/build.sh            builds and zips both versions, and the installer
+Scripts/installer.sh        builds the installer with Inno Setup under Wine
+installer/BarDock.iss       the installer's script
 docs/images/                icon and screenshots
 ```
 
 ## Limitations
 
-- The bar and dock live on the primary monitor only.
+- Bars and docks on several screens haven't been tried on a real multi-screen
+  setup yet, only on one screen.
 - BarDock isn't code-signed, so SmartScreen warns on first run.
 - Tray apps that draw their own menus (OneDrive, for example) keep their own
   look. Windows Security only tells the real taskbar how to click it, so in
@@ -318,6 +383,9 @@ docs/images/                icon and screenshots
 ## Credits
 
 Tray hosting uses [ManagedShell](https://github.com/cairoshell/ManagedShell)
-(Apache-2.0), as RetroBar and Cairo do.
+(Apache-2.0), as RetroBar and Cairo do. Calendar links are read with
+[Ical.Net](https://github.com/ical-org/ical.net) (MIT), which uses
+[NodaTime](https://nodatime.org) (Apache-2.0). Weather data comes from
+[Open-Meteo](https://open-meteo.com) (CC BY 4.0).
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
