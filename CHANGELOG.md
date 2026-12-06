@@ -26,6 +26,16 @@ setup that opens once after updating. What's off costs nothing.
   days. Pick a place or use your current location.
 - **Control Center.** Wi-Fi, Bluetooth, dark mode, night light, brightness and
   sound output in one card.
+- **Wi-Fi and Bluetooth lists.** An arrow on those tiles shows the networks
+  and devices around: join a network (with its password), disconnect, connect
+  your Bluetooth devices with their battery level, or pair new ones, right
+  in the card.
+- **BarDock's Start menu.** The Start button can open a menu of its own:
+  About this PC, Settings, the Store, recent apps and documents, Force quit,
+  Sleep, Restart, Shut down, Lock and Sign out (the last three ask first).
+  With "Menu + launcher" the Windows key alone opens a launcher with search,
+  your pinned apps and recent files; Win plus another key still goes to
+  Windows.
 - **System info.** CPU, memory and network speed in the bar; click for the
   busiest apps.
 - **3D printer.** A running print shows in the clock island: progress, time
@@ -40,7 +50,9 @@ setup that opens once after updating. What's off costs nothing.
 - **App menu.** Clicking the app's name lists its windows and can minimise,
   zoom, close or quit it, or show it in File Explorer.
 - **Hide the bar with a shortcut** (Win+Ctrl+B unless you pick another).
-  While it's hidden, push the mouse against the top edge to peek at it.
+  Hidden, it gets out of the way like the dock: it's there while the top of
+  the screen is clear and goes when a window reaches it. Or pick Fully to
+  keep it gone. Push the mouse against the top edge to peek at it.
 - **Brightness in the clock.** When the screen's brightness changes, the clock
   island shows it the way it shows the volume; scroll on it to adjust.
   Windows still shows its own brightness pop-up as well.
@@ -74,6 +86,11 @@ setup that opens once after updating. What's off costs nothing.
 - **Only this desktop's windows.** With several virtual desktops, the dock
   shows the apps open on the one you're on.
 - **Stacks can show their newest file** on a little pile instead of the folder.
+- **New window previews.** Each window has a row above its picture with the
+  app's icon, its name and a × that shows under the mouse; the window under
+  the mouse gets a light tile instead of a blue ring. Pictures have rounded
+  corners, and a minimized window shows how it looked before it went down
+  rather than a blank.
 
 **Screens and look**
 
@@ -92,6 +109,10 @@ setup that opens once after updating. What's off costs nothing.
 **Fixes**
 
 - List-view rows no longer run under the scrollbar.
+- After you minimise File Explorer (or any last window), the bar no longer
+  keeps showing its name and buttons.
+- Switching the weather between °C and °F no longer pushes the right side of
+  the bar off the screen for a moment.
 - With the Windows taskbar showing, the dock sits above it instead of over
   it.
 - Media problems are logged with the reason, so they can be looked into.

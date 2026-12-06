@@ -80,9 +80,12 @@ internal sealed class Hub : IDisposable
             Windows = WindowTracker.Snapshot();
             DesktopInFront = WindowTracker.IsDesktopForeground();
             var fg = WindowTracker.Foreground();
+            // Minimizing a window can leave it, or a hidden shell window, in front: then no app is, as with the
+            // desktop. An app kept from before (our own bar was clicked, say) only while its window is still up.
+            if (fg is { Minimized: true }) fg = null;
             if (fg != null) Foreground = fg;
-            else if (DesktopInFront) Foreground = null;
-            else if (Foreground != null && !IsWindow(Foreground.Hwnd)) Foreground = null;
+            else if (DesktopInFront || WindowTracker.MinimizedInFront()) Foreground = null;
+            else if (Foreground != null && (!IsWindow(Foreground.Hwnd) || IsIconic(Foreground.Hwnd) || !IsWindowVisible(Foreground.Hwnd))) Foreground = null;
             Changed?.Invoke();
         }
         catch (Exception ex) { Log.Write("refresh: " + ex); }

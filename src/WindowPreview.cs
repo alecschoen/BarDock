@@ -14,9 +14,10 @@ using static BarDock.Native;
 namespace BarDock;
 
 /// <summary>
-/// Live previews of an app's windows, shown above its dock icon (mockup D4): the app's name, then one live
-/// thumbnail per window with its title underneath. Click a thumbnail to switch to that window; the × that
-/// shows on the one under the mouse closes it.
+/// Live previews of an app's windows, shown above its dock icon: the app's name, then one tile per window,
+/// its icon, title and a × in a row above a live picture with rounded corners. The tile under the mouse lights
+/// up; click it to switch to that window, the × (or a middle-click) closes it. A minimized window has no live
+/// picture: it shows the one taken while it was last on screen (see <see cref="WindowSnapshots"/>).
 ///
 /// How it's drawn: Windows paints live thumbnails only onto ordinary windows, so the thumbnails go onto a
 /// blurred pane (the same kind of window as the bar's blur) that sits right under this see-through window.
@@ -25,7 +26,9 @@ namespace BarDock;
 internal sealed class WindowPreview : Window
 {
     private const double M = 24;            // room for the shadow
-    private const double Pad = 10, HeaderH = 16, HeaderGap = 8, BoxW = 168, BoxH = 104, TitleGap = 6, TitleH = 15, ColGap = 10, Radius = 14;
+    private const double Pad = 10, HeaderH = 16, HeaderGap = 4, BoxW = 168, BoxH = 104, Radius = 14;
+    private const double Edge = 8, TileP = 6, RowH = 24, RowGap = 4, ColGap = 4, PicR = 8, TileR = 10;
+    private const double TileW = BoxW + 2 * TileP, TileH = TileP + RowH + RowGap + BoxH + TileP;
     private const int MaxWindows = 5;
 
     private readonly Theme _t;
@@ -100,8 +103,8 @@ internal sealed class WindowPreview : Window
         var wins = windows.Take(MaxWindows).ToList();
         Key = KeyOf(windows);
         int n = Math.Max(1, wins.Count);
-        double cw = 2 * Pad + n * BoxW + (n - 1) * ColGap;
-        double ch = Pad + HeaderH + HeaderGap + BoxH + TitleGap + TitleH + Pad;
+        double cw = 2 * Edge + n * TileW + (n - 1) * ColGap;
+        double ch = Pad + HeaderH + HeaderGap + TileH + Edge;
         double W = cw + 2 * M, H = ch + 2 * M;
         int P(double v) => (int)Math.Round(v * scale);
 
@@ -123,7 +126,7 @@ internal sealed class WindowPreview : Window
         var boxes = new List<Rect>();
         for (int i = 0; i < wins.Count; i++)
         {
-            var box = new Rect(Pad + i * (BoxW + ColGap), Pad + HeaderH + HeaderGap, BoxW, BoxH);
+            var box = new Rect(Edge + i * (TileW + ColGap) + TileP, Pad + HeaderH + HeaderGap + TileP + RowH + RowGap, BoxW, BoxH);
             boxes.Add(box);
             Rect hole = Rect.Empty;
             if (!wins[i].Minimized && pane != IntPtr.Zero && DwmRegisterThumbnail(pane, wins[i].Hwnd, out IntPtr thumb) == 0)
@@ -173,11 +176,17 @@ internal sealed class WindowPreview : Window
         _canvas.Children.Clear();
         _canvas.Width = cw; _canvas.Height = ch;
 
-        // Glass tint everywhere except over the live thumbnails.
+        // Glass tint everywhere except over the live pictures, whose corners it rounds off.
         var shape = new GeometryGroup { FillRule = FillRule.EvenOdd };
         shape.Children.Add(new RectangleGeometry(new Rect(0, 0, cw, ch), Radius, Radius));
-        foreach (var h in holes) if (!h.IsEmpty) shape.Children.Add(new RectangleGeometry(h));
+        foreach (var h in holes) if (!h.IsEmpty) shape.Children.Add(new RectangleGeometry(h, PicR, PicR));
         _canvas.Children.Add(new Path { Data = shape, Fill = Theme.Brush(_tint), IsHitTestVisible = false });
+        // The tint is see-through glass; over a picture's square corners it needs to be thicker to hide them.
+        var corners = new GeometryGroup { FillRule = FillRule.Nonzero };
+        foreach (var h in holes)
+            if (!h.IsEmpty) corners.Children.Add(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(h), new RectangleGeometry(h, PicR, PicR)));
+        if (corners.Children.Count > 0)
+            _canvas.Children.Add(new Path { Data = corners, Fill = Theme.Brush(Color.FromArgb(215, _tint.R, _tint.G, _tint.B)), IsHitTestVisible = false });
         _canvas.Children.Add(new Border
         {
             Width = cw, Height = ch, CornerRadius = new CornerRadius(Radius),
@@ -186,73 +195,103 @@ internal sealed class WindowPreview : Window
 
         var name = Ui.Text(appName, _fg, 12, FontWeights.SemiBold);
         name.MaxWidth = cw - 2 * Pad;
-        Canvas.SetLeft(name, Pad + 2); Canvas.SetTop(name, Pad - 1);
+        Canvas.SetLeft(name, Edge + TileP + 2); Canvas.SetTop(name, Pad - 1);
         _canvas.Children.Add(name);
 
         var boxBg = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.08));
+        var lit = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.12));
         for (int i = 0; i < wins.Count; i++)
         {
             var w = wins[i];
             var box = boxes[i];
             var hole = holes[i];
+            var tile = new Rect(box.X - TileP, box.Y - RowGap - RowH - TileP, TileW, TileH);
 
-            // Minimized windows have no live picture: show the app's icon instead.
+            // No live picture (minimized): the last one taken while it was on screen, else the app's icon.
+            var pic = hole;
             if (hole.IsEmpty)
             {
-                var placeholder = new Border { Width = BoxW, Height = BoxH, CornerRadius = new CornerRadius(8), Background = boxBg };
-                if (appIcon != null) placeholder.Child = new Border { Width = 40, Height = 40, Background = IconCache.Brush(appIcon) };
-                Canvas.SetLeft(placeholder, box.X); Canvas.SetTop(placeholder, box.Y);
-                _canvas.Children.Add(placeholder);
+                if (WindowSnapshots.Get(w.Hwnd) is { } shot && shot.PixelWidth > 0 && shot.PixelHeight > 0)
+                {
+                    double k = Math.Min(BoxW / shot.PixelWidth, BoxH / shot.PixelHeight);
+                    double tw = shot.PixelWidth * k, th = shot.PixelHeight * k;
+                    pic = new Rect(box.X + (BoxW - tw) / 2, box.Y + (BoxH - th) / 2, tw, th);
+                    var img = new Border { Width = tw, Height = th, CornerRadius = new CornerRadius(PicR), Background = new ImageBrush(shot) { Stretch = Stretch.Fill } };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    Canvas.SetLeft(img, pic.X); Canvas.SetTop(img, pic.Y);
+                    _canvas.Children.Add(img);
+                }
+                else
+                {
+                    pic = box;
+                    var placeholder = new Border { Width = BoxW, Height = BoxH, CornerRadius = new CornerRadius(PicR), Background = boxBg };
+                    if (appIcon != null) placeholder.Child = new Border { Width = 40, Height = 40, Background = IconCache.Brush(appIcon) };
+                    Canvas.SetLeft(placeholder, box.X); Canvas.SetTop(placeholder, box.Y);
+                    _canvas.Children.Add(placeholder);
+                }
             }
 
-            var title = Ui.Text(w.Minimized ? w.Title + " (minimized)" : w.Title, _sub, 11);
-            title.Width = BoxW;
-            Canvas.SetLeft(title, box.X); Canvas.SetTop(title, box.Y + BoxH + TitleGap);
+            // The light tile behind the window under the mouse, around (not over) its picture.
+            var glow = new GeometryGroup { FillRule = FillRule.EvenOdd };
+            glow.Children.Add(new RectangleGeometry(tile, TileR, TileR));
+            glow.Children.Add(new RectangleGeometry(pic, PicR, PicR));
+            var highlight = new Path { Data = glow, Fill = lit, IsHitTestVisible = false, Visibility = Visibility.Hidden };
+            _canvas.Children.Add(highlight);
+
+            // The row above the picture: icon, title, ×.
+            if (appIcon != null)
+            {
+                var ic = new Border { Width = 14, Height = 14, Background = IconCache.Brush(appIcon), IsHitTestVisible = false };
+                Canvas.SetLeft(ic, box.X + 2); Canvas.SetTop(ic, tile.Y + TileP + (RowH - 14) / 2);
+                _canvas.Children.Add(ic);
+            }
+            double textX = box.X + (appIcon != null ? 22 : 4);
+            var title = Ui.Text(w.Title, _sub, 11);
+            title.Width = box.Right - 26 - textX;
+            title.IsHitTestVisible = false;
+            Canvas.SetLeft(title, textX); Canvas.SetTop(title, tile.Y + TileP + (RowH - 15) / 2);
             _canvas.Children.Add(title);
 
-            // The click target: invisible (alpha 1) so the thumbnail shows through but clicks land here.
+            // The click target: invisible (alpha 1) so the picture shows through but clicks land here.
             var cell = new Grid
             {
-                Width = BoxW + 6, Height = BoxH + 6,
+                Width = tile.Width, Height = tile.Height,
                 Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), Cursor = Cursors.Arrow,
             };
-            var outline = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent };
-            cell.Children.Add(outline);
-            Canvas.SetLeft(cell, box.X - 3); Canvas.SetTop(cell, box.Y - 3);
+            Canvas.SetLeft(cell, tile.X); Canvas.SetTop(cell, tile.Y);
             var hwnd = w.Hwnd;
-
-            // × in the corner of the picture (of the box, for a minimized window), shown while the mouse is on it.
-            var pic = hole.IsEmpty ? box : hole;
-            var close = CloseButton(() => CloseRequested?.Invoke(hwnd), w.Title);
+            var close = CloseButton(() => CloseRequested?.Invoke(hwnd), w.Title, _sub);
             close.HorizontalAlignment = HorizontalAlignment.Right;
             close.VerticalAlignment = VerticalAlignment.Top;
-            close.Margin = new Thickness(0, pic.Top - (box.Y - 3) + 5, box.Right + 3 - pic.Right + 5, 0);
+            close.Margin = new Thickness(0, TileP + (RowH - 22) / 2, TileP - 1, 0);
             close.Visibility = Visibility.Hidden;
             cell.Children.Add(close);
 
-            cell.MouseEnter += (_, _) => { outline.BorderBrush = _accent; title.Foreground = _fg; close.Visibility = Visibility.Visible; };
-            cell.MouseLeave += (_, _) => { outline.BorderBrush = Brushes.Transparent; title.Foreground = _sub; close.Visibility = Visibility.Hidden; };
+            cell.MouseEnter += (_, _) => { highlight.Visibility = Visibility.Visible; title.Foreground = _fg; close.Visibility = Visibility.Visible; };
+            cell.MouseLeave += (_, _) => { highlight.Visibility = Visibility.Hidden; title.Foreground = _sub; close.Visibility = Visibility.Hidden; };
             cell.MouseLeftButtonDown += (_, e) => e.Handled = true;
             cell.MouseLeftButtonUp += (_, e) => { e.Handled = true; Picked?.Invoke(hwnd); };
-            Ui.AutomationName(cell, w.Title);
+            cell.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) e.Handled = true; };
+            cell.MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; CloseRequested?.Invoke(hwnd); } };
+            Ui.AutomationName(cell, w.Minimized ? w.Title + ", minimized" : w.Title);
             _canvas.Children.Add(cell);
         }
     }
 
-    /// <summary>A small round ×: dark glass, red under the mouse.</summary>
-    private static Border CloseButton(Action onClick, string title)
+    /// <summary>A small square ×: quiet until it's under the mouse, then red.</summary>
+    private static Border CloseButton(Action onClick, string title, Brush fg)
     {
-        var normal = Theme.Brush(Color.FromArgb(225, 24, 24, 30));
         var hot = Theme.Brush(Color.FromRgb(0xE0, 0x3E, 0x3E));
+        var x = Icons.Line(MenuIcons.Close, 10, fg, 2.2);
+        x.HorizontalAlignment = HorizontalAlignment.Center;
+        x.VerticalAlignment = VerticalAlignment.Center;
         var b = new Border
         {
-            Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Background = normal,
-            BorderBrush = Theme.Brush(Color.FromArgb(70, 255, 255, 255)), BorderThickness = new Thickness(1),
-            Child = Icons.Line(MenuIcons.Close, 10, Brushes.White, 2.2), Cursor = Cursors.Arrow,
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(6), Background = Brushes.Transparent,
+            Child = x, Cursor = Cursors.Arrow, ToolTip = "Close window",
         };
-        if (b.Child is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Center; fe.VerticalAlignment = VerticalAlignment.Center; }
-        b.MouseEnter += (_, _) => b.Background = hot;
-        b.MouseLeave += (_, _) => b.Background = normal;
+        b.MouseEnter += (_, _) => { b.Background = hot; x.Stroke = Brushes.White; };
+        b.MouseLeave += (_, _) => { b.Background = Brushes.Transparent; x.Stroke = fg; };
         b.MouseLeftButtonDown += (_, e) => e.Handled = true;
         b.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
         Ui.AutomationName(b, "Close " + title);

@@ -161,10 +161,12 @@ and costing nothing while off:
 
 - Top bar: search for apps, files, settings and sums; a calendar from the
   clock (with events from calendar links you add); weather; a Control Center
-  card (Wi-Fi, Bluetooth, dark mode, night light, brightness, sound output);
+  card (Wi-Fi, Bluetooth, dark mode, night light, brightness, sound output),
+  with lists of Wi-Fi networks and Bluetooth devices to join or pair; BarDock's
+  own Start menu, and a launcher on the Windows key;
   CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
   Klipper, OctoPrint); File Explorer buttons; window tabs; an app menu; a
-  shortcut to hide the bar; the screen's brightness in the clock island;
+  shortcut to hide the bar (out of the way like the dock, or fully); the screen's brightness in the clock island;
   BarDock's own volume pop-up in place of Windows' one
 - Dock: badges and progress bars, a bounce and an orange dot when an app needs
   you, Lift and Springy motions, recent apps, only this desktop's windows,
@@ -308,7 +310,8 @@ choose **Restart BarDock** from the bar's menu.
 | `checkForUpdates` | look for a new version once a day (`true` / `false`) |
 
 The extras have their own keys (`weather`, `calendar`, `search`,
-`barScreens`, `cornerTopLeft`…); the settings window and the setup window set
+`controlCenterLists`, `startButton`, `barHideMode`, `barScreens`,
+`cornerTopLeft`…); the settings window and the setup window set
 them all.
 
 `path` in a pin can be an `.exe`, a `.lnk` shortcut, a folder,
@@ -333,6 +336,7 @@ src/
   StackView.cs              a stack's Grid and List views
   FileDrag.cs               dragging files out, File Explorer style
   WindowPreview.cs          live window thumbnails above dock icons
+  WindowSnapshots.cs        pictures of windows, for minimized ones' previews
   WindowTracker.cs          open windows and friendly app names
   Launcher.cs               starting apps, matching windows to pins
   TrayHost.cs               hosts the notification area (via ManagedShell)
@@ -359,6 +363,8 @@ src/
   CalendarCard.cs, CalendarFeed.cs       the calendar and calendar links
   Weather.cs, WeatherCard.cs             Open-Meteo forecast and its card
   ControlCenter.cs, SystemControls.cs    Control Center and what it switches
+  ControlCenterLists.cs, RadioLists.cs   its Wi-Fi and Bluetooth lists
+  StartMenu.cs              BarDock's Start menu and the Windows-key launcher
   SysMonitor.cs             CPU, memory and network speed
   Printer.cs                3D printers (Bambu Lab, Moonraker, OctoPrint)
   TaskSignals.cs            badges, progress and attention from apps

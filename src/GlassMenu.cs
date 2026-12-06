@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using static BarDock.Native;
 
 namespace BarDock;
@@ -82,6 +83,7 @@ internal sealed class GlassMenu : Window
         public readonly List<(TextBlock tb, Brush normal, Brush hover)> Texts = new();
         public readonly List<(Shape s, Brush normal, Brush hover)> Shapes = new();
         public Border? Switch;
+        public bool Sub;
     }
 
     public GlassMenu(Theme t, bool blur, double width = 264)
@@ -202,6 +204,48 @@ internal sealed class GlassMenu : Window
         row.Invoke = () => Pick(act);
     }
 
+    /// <summary>A row with a picture (an app's or a file's icon) instead of a line icon.</summary>
+    public void ImageItem(string text, ImageSource? image, Action act, string? note = null)
+    {
+        var row = NewRow(true, false);
+        UIElement? lead = image != null ? new Border { Width = 16, Height = 16, Background = IconCache.Brush(image) } : null;
+        Build(row, lead, text, _fg, note, null);
+        row.Invoke = () => Pick(act);
+    }
+
+    /// <summary>A row that opens a menu beside it, under the mouse after a moment or on a click.</summary>
+    public void Submenu(string text, string? icon, Action<GlassMenu> fill, double width = 264)
+    {
+        var row = NewRow(true, false);
+        UIElement? lead = icon != null ? Track(row, Icons.Line(icon, 16, _fg, 1.7), _fg) : null;
+        var arrow = Track(row, Icons.Line("M9 6l6 6-6 6", 12, _sub, 2), _sub, _white);
+        Build(row, lead, text, _fg, null, arrow);
+        row.Sub = true;
+        void OpenSub()
+        {
+            if (_closing || _child != null && _child._fromRow == row.Box && !_child._closing) return;
+            _child?.CloseMenu();
+            var sub = new GlassMenu(_t, _blur, width) { _fromRow = row.Box };
+            fill(sub);
+            var at = row.Box.TransformToAncestor(_card).Transform(new Point(0, 0));
+            // Its first row level with this one, just right of this card (Open starts a card 24 px left of the anchor).
+            int x = _cardPx.Right + (int)Math.Round((24 + 3) * _scale);
+            int y = _cardPx.Top + (int)Math.Round((at.Y - 6) * _scale);
+            sub.Open(x, y, above: false, _scale, parent: this);
+        }
+        row.Invoke = OpenSub;
+        DispatcherTimer? wait = null;
+        row.Box.MouseEnter += (_, _) =>
+        {
+            wait?.Stop();
+            wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            wait.Tick += (_, _) => { wait.Stop(); if (row.Box.IsMouseOver) OpenSub(); };
+            wait.Start();
+        };
+    }
+
+    private Border? _fromRow;
+
     /// <summary>One of several choices; the current one gets a tick.</summary>
     public void Radio(string text, bool on, Action act)
     {
@@ -307,6 +351,8 @@ internal sealed class GlassMenu : Window
     private void SetHighlight(int index)
     {
         if (_hi == index) return;
+        // On to another row: a submenu opened from a different row goes.
+        if (index >= 0 && index < _rows.Count && _child is { _fromRow: not null } c && c._fromRow != _rows[index].Box) c.CloseMenu();
         if (_hi >= 0 && _hi < _rows.Count) Paint(_rows[_hi], false);
         _hi = index;
         if (_hi >= 0 && _hi < _rows.Count) Paint(_rows[_hi], true);
@@ -333,11 +379,21 @@ internal sealed class GlassMenu : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        // Typing in a box (the Control Center's Wi-Fi password): the keys are the box's, except Escape.
+        if (e.Key != Key.Escape && Keyboard.FocusedElement is TextBox or PasswordBox or CheckBox) return;
         switch (e.Key)
         {
             case Key.Escape: CloseMenu(); e.Handled = true; break;
             case Key.Down: Move(1); e.Handled = true; break;
             case Key.Up: Move(-1); e.Handled = true; break;
+            case Key.Right:
+                if (_hi >= 0 && _rows[_hi].Sub) _rows[_hi].Invoke?.Invoke();
+                e.Handled = true;
+                break;
+            case Key.Left:
+                if (_parent != null && _fromRow != null) CloseMenu();
+                e.Handled = true;
+                break;
             case Key.Enter:
             case Key.Space:
                 if (_hi >= 0) _rows[_hi].Invoke?.Invoke();

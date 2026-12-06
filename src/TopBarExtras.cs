@@ -493,6 +493,8 @@ internal sealed partial class TopBar
     private readonly DispatcherTimer _peekTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
     private bool _peeking;
     private DateTime _peekAt;
+    /// <summary>Hidden the "dodge" way, and a window reaches into the bar's strip right now.</summary>
+    private bool _dodged;
 
     /// <summary>Register the shortcuts that are on.</summary>
     /// <summary>This bar registers the shortcuts (one bar does, so they fire once).</summary>
@@ -519,6 +521,7 @@ internal sealed partial class TopBar
     {
         if (_hwnd == IntPtr.Zero) return;
         _peeking = false;
+        _dodged = hidden && DodgeMode && Covered();
         if (hidden)
         {
             _appBar?.Dispose();
@@ -534,10 +537,61 @@ internal sealed partial class TopBar
     }
 
     private bool UserHidden => _s.BarHidden && _s.BarHideKey;
+    private bool DodgeMode => _s.BarHideMode != "always";
+    /// <summary>Out of sight right now: hidden by the shortcut, fully or (dodging) under a window, and not peeking.</summary>
+    private bool HiddenNow => UserHidden && !_peeking && (!DodgeMode || _dodged);
+
+    /// <summary>Settings changed between dodging and fully hidden.</summary>
+    public void ApplyHideMode()
+    {
+        if (_hwnd == IntPtr.Zero || !UserHidden) return;
+        _peeking = false;
+        _dodged = DodgeMode && Covered();
+        ApplyVisibility();
+    }
+
+    /// <summary>
+    /// Hidden the dodge way, the bar steps aside while a window would sit under it, the way the dock does: the
+    /// active window reaches into the bar's strip, or any window there is maximized or full screen. With the top
+    /// clear (or only the desktop in front) it comes back. A bar you're using stays until the mouse leaves it.
+    /// </summary>
+    private void UpdateDodge()
+    {
+        if (!UserHidden || !DodgeMode) { _dodged = false; return; }
+        bool covered = Covered();
+        if (covered == _dodged) return;
+        if (covered && !_peeking && (_menuOpen || GlassMenu.Current != null || MouseOnBar())) _peeking = true;
+        _dodged = covered;
+        ApplyVisibility();
+    }
+
+    private bool Covered()
+    {
+        if (_hub.DesktopInFront) return false;
+        var mon = Mon().rcMonitor;
+        var zone = new RECT(mon.Left, mon.Top, mon.Right, mon.Top + (int)Math.Round(BarH * _scale));
+        var fg = _hub.Foreground;
+        if (fg != null && !fg.Minimized && fg.Frame.Intersects(zone)) return true;
+        foreach (var w in _hub.Windows)
+        {
+            if (w.Minimized || !w.Frame.Intersects(zone)) continue;
+            bool fullScreen = w.Frame.Left <= mon.Left && w.Frame.Right >= mon.Right && w.Frame.Top <= mon.Top;
+            if (fullScreen || IsZoomed(w.Hwnd)) return true;
+        }
+        return false;
+    }
+
+    private bool MouseOnBar()
+    {
+        GetCursorPos(out POINT p);
+        var mon = Mon().rcMonitor;
+        double reach = Math.Max(BarH, _islH.Value) + 24;
+        return p.X >= mon.Left && p.X < mon.Right && p.Y >= mon.Top && p.Y < mon.Top + reach * _scale;
+    }
 
     private void ApplyVisibility()
     {
-        bool show = !_hiddenForFullscreen && (!UserHidden || _peeking);
+        bool show = !_hiddenForFullscreen && !HiddenNow;
         ShowWindow(_hwnd, show ? SW_SHOWNOACTIVATE : SW_HIDE);
         _backdrop?.Hide(!show);
         if (show)
@@ -555,6 +609,8 @@ internal sealed partial class TopBar
         bool onScreen = p.X >= mon.Left && p.X < mon.Right;
         if (!_peeking)
         {
+            // Dodging with nothing in the way: the bar is already there.
+            if (DodgeMode && !_dodged) { _peekAt = default; return; }
             // Pressed against the top edge for a moment (so it doesn't pop in while you reach for a tab).
             if (onScreen && p.Y <= mon.Top + 1)
             {
@@ -565,8 +621,6 @@ internal sealed partial class TopBar
             return;
         }
         // Away again once the mouse leaves the bar (and the open island) and nothing of the bar is open.
-        double reach = Math.Max(BarH, _islH.Value) + 24;
-        bool near = onScreen && p.Y < mon.Top + reach * _scale;
-        if (!near && !_menuOpen && GlassMenu.Current == null) { _peeking = false; ApplyVisibility(); }
+        if (!MouseOnBar() && !_menuOpen && GlassMenu.Current == null) { _peeking = false; ApplyVisibility(); }
     }
 }

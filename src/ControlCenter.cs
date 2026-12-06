@@ -17,7 +17,7 @@ namespace BarDock;
 /// output to use, and a way into Settings. It opens at once with what it knew last time, then reads the
 /// real state in the background, and again every 2 seconds while it's open.
 /// </summary>
-internal sealed class ControlCenter
+internal sealed partial class ControlCenter
 {
     private const double Width = 300;
 
@@ -51,6 +51,8 @@ internal sealed class ControlCenter
     private readonly TextBlock _outputName;
     private readonly Path _outputChevron;
     private readonly StackPanel _outputList = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(4, 4, 4, 0) };
+    private readonly StackPanel _main = new();
+    private readonly Border _page = new() { Visibility = Visibility.Collapsed };
     private bool _closed, _busy, _firstRead = true;
     private DateTime _brightSetAt = DateTime.MinValue, _volumeSetAt = DateTime.MinValue;
 
@@ -64,10 +66,11 @@ internal sealed class ControlCenter
         _faint = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.06));
         _hoverBg = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.12));
         _m = new GlassMenu(_t, blur, Width);
+        bool lists = hub.Settings.ControlCenterLists;
 
         // ── the four switches ──
-        _wifi = new Tile(this, "Wi-Fi", Icons.Wifi + Icons.WifiDot, ToggleWifi);
-        _bt = new Tile(this, "Bluetooth", BluetoothIcon, ToggleBluetooth);
+        _wifi = new Tile(this, "Wi-Fi", Icons.Wifi + Icons.WifiDot, ToggleWifi, lists ? OpenWifiList : null, "Show Wi-Fi networks");
+        _bt = new Tile(this, "Bluetooth", BluetoothIcon, ToggleBluetooth, lists ? OpenBluetoothList : null, "Show Bluetooth devices");
         _dark = new Tile(this, "Dark mode", MoonIcon, ToggleDark);
         _night = new Tile(this, "Night light", NightIcon, ToggleNight);
         var grid = new Grid();
@@ -77,15 +80,15 @@ internal sealed class ControlCenter
         grid.RowDefinitions.Add(new RowDefinition());
         void Put(Tile tile, int r, int c) { Grid.SetRow(tile.Box, r); Grid.SetColumn(tile.Box, c); grid.Children.Add(tile.Box); }
         Put(_wifi, 0, 0); Put(_bt, 0, 1); Put(_dark, 1, 0); Put(_night, 1, 1);
-        _m.AddContent(grid);
+        _main.Children.Add(grid);
 
         // ── sliders ──
         _display = new Slider(this, SunIcon, v => { _brightSetAt = DateTime.Now; _lastBright = v; DisplayBrightness.Set(v); });
         _displayBox = Section("Display", _display.Track);
         _displayBox.Visibility = Visibility.Collapsed;
-        _m.AddContent(_displayBox);
+        _main.Children.Add(_displayBox);
         _sound = new Slider(this, Icons.VolumeLoud, SetVolume);
-        _m.AddContent(Section("Sound", _sound.Track));
+        _main.Children.Add(Section("Sound", _sound.Track));
 
         // ── sound output ──
         _outputName = Ui.Text("…", _fg, 12, FontWeights.SemiBold);
@@ -109,11 +112,11 @@ internal sealed class ControlCenter
         output.MouseLeave += (_, _) => output.Background = _faint;
         Click(output, ToggleOutputs);
         Ui.AutomationName(output, "Sound output");
-        _m.AddContent(output);
-        _m.AddContent(_outputList);
+        _main.Children.Add(output);
+        _main.Children.Add(_outputList);
 
         // ── into Settings ──
-        _m.Separator();
+        _main.Children.Add(new Border { Height = 1, Margin = new Thickness(8, 4, 8, 4), Background = Theme.Brush(_t.Line) });
         var more = Ui.Text("More settings ›", _sub, 12);
         more.Margin = new Thickness(9, 2, 9, 3);
         more.HorizontalAlignment = HorizontalAlignment.Left;
@@ -122,7 +125,10 @@ internal sealed class ControlCenter
         more.MouseLeave += (_, _) => more.Foreground = _sub;
         Click(more, () => { Close(); SystemControls.OpenUri("ms-settings:"); });
         Ui.AutomationName(more, "More settings");
-        _m.AddContent(more);
+        _main.Children.Add(more);
+
+        _m.AddContent(_main);
+        _m.AddContent(_page);
 
         ShowLast();
         _timer.Tick += (_, _) => Refresh();
@@ -130,6 +136,7 @@ internal sealed class ControlCenter
         {
             _closed = true;
             _timer.Stop();
+            LeavePage();
             if (Open_ == this) Open_ = null;
             ClosedAt = DateTime.Now;
             Closed?.Invoke();
@@ -218,6 +225,8 @@ internal sealed class ControlCenter
             var (wifi, bt) = await radios;
             var r = await rest;
             if (_closed) return;
+            // The lists' test aid pretends both radios are there and on.
+            if (WifiNetworks.Fake) { wifi = bt = SwitchState.On; r = r with { Ssid = "Home" }; }
 
             _lastWifi = wifi; _lastBt = bt; _lastSsid = r.Ssid;
             ShowWifi(wifi, r.Ssid);
@@ -286,6 +295,7 @@ internal sealed class ControlCenter
         tile.Release();
         if (!ok) { Close(); SystemControls.OpenUri(settings); return; }
         Refresh();
+        RadioSwitched(wifi);
     }
 
     private async void ToggleDark()
@@ -409,7 +419,10 @@ internal sealed class ControlCenter
         private static readonly Brush White = Brushes.White;
         private static readonly Brush WhiteSub = Theme.Brush(Color.FromArgb(210, 255, 255, 255));
 
-        public Tile(ControlCenter c, string title, string icon, Action click)
+        private readonly Border? _more;
+        private readonly Path? _moreIcon;
+
+        public Tile(ControlCenter c, string title, string icon, Action click, Action? more = null, string? moreName = null)
         {
             _c = c; _title = title;
             _icon = Icons.Line(icon, 18, c._fg, 1.8);
@@ -422,10 +435,38 @@ internal sealed class ControlCenter
             col.Children.Add(_icon);
             col.Children.Add(_name);
             col.Children.Add(_status);
+            UIElement child = col;
+            var pad = new Thickness(10);
+            if (more != null)
+            {
+                // The list's way in: a narrow segment on the tile's right, the rest of the tile still switches.
+                col.Margin = new Thickness(10, 10, 6, 10);
+                _moreIcon = Icons.Line(ChevronIcon, 12, c._fg, 2.4);
+                _moreIcon.HorizontalAlignment = HorizontalAlignment.Center;
+                _moreIcon.VerticalAlignment = VerticalAlignment.Center;
+                _more = new Border
+                {
+                    Width = 26, CornerRadius = new CornerRadius(0, 12, 12, 0), BorderThickness = new Thickness(1, 0, 0, 0),
+                    Child = _moreIcon, Cursor = Cursors.Arrow,
+                };
+                _more.MouseEnter += (_, _) => Paint();
+                _more.MouseLeave += (_, _) => Paint();
+                Click(_more, more);
+                Ui.AutomationName(_more, moreName);
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition());
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Grid.SetColumn(_more, 1);
+                g.Children.Add(col);
+                g.Children.Add(_more);
+                child = g;
+                pad = new Thickness(0);
+            }
+            _status.TextTrimming = TextTrimming.CharacterEllipsis;
             Box = new Border
             {
-                CornerRadius = new CornerRadius(12), Padding = new Thickness(10), Margin = new Thickness(4),
-                Background = c._offBg, Child = col, Cursor = Cursors.Arrow,
+                CornerRadius = new CornerRadius(12), Padding = pad, Margin = new Thickness(4),
+                Background = c._offBg, Child = child, Cursor = Cursors.Arrow,
             };
             Box.MouseEnter += (_, _) => Paint();
             Box.MouseLeave += (_, _) => Paint();
@@ -456,8 +497,16 @@ internal sealed class ControlCenter
         private void Paint()
         {
             bool on = State == SwitchState.On;
-            bool hover = Box.IsMouseOver;
+            bool moreHover = _more?.IsMouseOver == true;
+            bool hover = Box.IsMouseOver && !moreHover;
             Box.Background = on ? (hover ? _c._onHover : _c._accent) : (hover ? _c._offHover : _c._offBg);
+            if (_more != null)
+            {
+                var edge = on ? Color.FromArgb(46, 255, 255, 255) : Theme.WithAlpha(_c._t.Fg, 0.14);
+                _more.BorderBrush = Theme.Brush(edge);
+                _more.Background = Theme.Brush(on ? Color.FromArgb((byte)(moreHover ? 10 : 31), 0, 0, 0) : Theme.WithAlpha(_c._t.Fg, moreHover ? 0.10 : 0.0));
+                _moreIcon!.Stroke = on ? White : _c._fg;
+            }
             Box.Opacity = State == SwitchState.Unavailable ? 0.55 : 1;
             _icon.Stroke = on ? White : _c._fg;
             _name.Foreground = on ? White : _c._fg;

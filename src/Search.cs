@@ -45,6 +45,27 @@ internal sealed class SearchWindow : Window
         }
     }
 
+    /// <summary>Open the search with something already typed (the Start launcher hands over its box this way).</summary>
+    public static void OpenWith(Hub hub, string text)
+    {
+        try
+        {
+            if (_open == null)
+            {
+                _open = new SearchWindow(hub);
+                _open.ShowSearch();
+            }
+            _open._box.Text = text;
+            _open._box.CaretIndex = text.Length;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("search: " + ex.Message);
+            _open?.CloseSearch();
+            _open = null;
+        }
+    }
+
     private const double CardWidth = 560;
     private const double Margin_ = 28;   // room around the card for its shadow
     private const double Radius = 16;

@@ -800,7 +800,7 @@ internal sealed class Dock : Window
             Native.Activate(idx >= 0 ? fg : it.Windows[0].Hwnd);
         }
         else if (it.Windows.Count > 1) Native.Activate(it.Windows[(idx + 1) % it.Windows.Count].Hwnd);
-        else Native.Minimize(fg);
+        else { WindowSnapshots.CaptureNow(fg); Native.Minimize(fg); }
         _hub.Refresh();
     }
 

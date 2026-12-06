@@ -35,6 +35,8 @@ internal sealed partial class SettingsWindow
             _s.ControlCenter = on;
             _hub.ApplyExtras();
         }));
+        if (_s.ControlCenter)
+            Add(Toggle("Wi-Fi and Bluetooth lists", "An arrow on those tiles shows the networks and devices around, to connect or pair right there", _s.ControlCenterLists, on => _s.ControlCenterLists = on));
         Add(Toggle("System info", "CPU, memory and network speed in the bar; click for the busiest apps", _s.SystemMonitor, on =>
         {
             _s.SystemMonitor = on;
@@ -57,6 +59,13 @@ internal sealed partial class SettingsWindow
             _s.WindowTabs = on;
             _hub.ApplyExtras();
         }));
+        Add(Row("Start button", _s.StartButton == "launcher" ? "The button opens BarDock’s menu; the Windows key alone opens its launcher (Win plus a key still goes to Windows)"
+                : _s.StartButton == "menu" ? "The button opens BarDock’s menu: this PC, settings, recent items and power" : "The button opens Windows’ Start",
+            Segments(new[] { ("windows", "Windows Start"), ("menu", "Menu"), ("launcher", "Menu + launcher") }, _s.StartButton, k =>
+            {
+                _s.StartButton = k;
+                App.Current_.ApplyStartKey();
+            })));
         Add(Toggle("App menu", "Clicking the app’s name lists its windows, and can minimise, zoom or quit it", _s.AppMenu, on => _s.AppMenu = on));
 
         Add(Toggle("Brightness in the clock", "The clock shows the screen’s brightness when it changes, like the volume", _s.BrightnessIsland, on =>
@@ -70,7 +79,7 @@ internal sealed partial class SettingsWindow
             App.Current_.ApplyVolumeKeys();
         }));
 
-        Add(Toggle("Hide the bar with a shortcut", "While hidden, push the mouse against the top edge to peek", _s.BarHideKey, on =>
+        Add(Toggle("Hide the bar with a shortcut", "Hidden, it gets out of windows’ way like the dock; push the mouse against the top edge to see it", _s.BarHideKey, on =>
         {
             _s.BarHideKey = on;
             if (!on) _s.BarHidden = false;
@@ -78,12 +87,20 @@ internal sealed partial class SettingsWindow
             App.Current_.SetBarsHidden(_s.BarHidden);
         }));
         if (_s.BarHideKey)
+        {
             Add(Row("Hide shortcut", null, Hotkeys.Editor(_s.BarHideShortcut, _t, _dark, k =>
             {
                 _s.BarHideShortcut = k;
                 _s.Save();
                 App.Current_.ForBars(b => b.ApplyShortcuts());
             })));
+            Add(Row("Hidden", "Out of the way: there while the top of the screen is clear, gone when a window reaches it",
+                Segments(new[] { ("dodge", "Out of the way"), ("always", "Fully") }, _s.BarHideMode, k =>
+                {
+                    _s.BarHideMode = k;
+                    App.Current_.ForBars(b => b.ApplyHideMode());
+                })));
+        }
 
         Add(Toggle("BarDock search", "The bar’s magnifier and a shortcut open a search for apps, files, settings and sums", _s.Search, on =>
         {

@@ -57,6 +57,20 @@ public sealed class App : Application
     internal Hub? HubRef => _hub;
     private HotCorners? _corners;
     private VolumeKeys? _volumeKeys;
+    private StartKey? _startKey;
+
+    /// <summary>Take the Windows key for the launcher (or give it back), to match the setting.</summary>
+    internal void ApplyStartKey()
+    {
+        bool on = _hub?.Settings.StartButton == "launcher";
+        if (on && _startKey == null) _startKey = new StartKey(() =>
+        {
+            if (_hub == null) return;
+            var (x, y, scale) = CardAnchor();
+            StartMenu.ToggleLauncher(_hub, x, y, scale);
+        });
+        else if (!on && _startKey != null) { _startKey.Dispose(); _startKey = null; }
+    }
 
     /// <summary>Answer the volume keys (or stop), to match the setting.</summary>
     internal void ApplyVolumeKeys()
@@ -181,10 +195,12 @@ public sealed class App : Application
             _applySoon.Tick += (_, _) => ApplyLive();
             ReconcileScreens();
             _hub.Start();
+            WindowSnapshots.Start(_hub);
             _hub.ApplyExtras();
             _corners = new HotCorners(settings, Dispatcher, () => SearchWindow.Toggle(_hub));
             _corners.Apply();
             ApplyVolumeKeys();
+            ApplyStartKey();
         }
         catch (Exception ex)
         {
@@ -304,6 +320,7 @@ public sealed class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _volumeKeys?.Dispose();
+        _startKey?.Dispose();
         _corners?.Dispose();
         _hub?.Tray?.Dispose();
         _hub?.Signals?.Dispose();   // after the tray, or Explorer's taskbar stops getting progress and badges

@@ -103,6 +103,8 @@ internal sealed class Settings
     public string WeatherUnit { get; set; } = "c";
     /// <summary>A Control Center button: Wi-Fi, Bluetooth, dark mode, night light, brightness and sound.</summary>
     public bool ControlCenter { get; set; } = false;
+    /// <summary>An arrow on the Control Center's Wi-Fi and Bluetooth tiles opens the networks or devices around.</summary>
+    public bool ControlCenterLists { get; set; } = false;
     /// <summary>CPU, memory and network speed in the bar.</summary>
     public bool SystemMonitor { get; set; } = false;
     /// <summary>A running 3D print shows in the clock island.</summary>
@@ -117,6 +119,14 @@ internal sealed class Settings
     /// <summary>A shortcut hides the bar; push the mouse to the top edge to peek at it.</summary>
     public bool BarHideKey { get; set; } = false;
     public string BarHideShortcut { get; set; } = "Win+Ctrl+B";
+    /// <summary>What "hidden" means: "dodge" (out of the way only while a window reaches into its strip, like the
+    /// dock) or "always" (gone until you push the mouse against the top edge).</summary>
+    public string BarHideMode { get; set; } = "dodge";
+    /// <summary>The bar's Start button: windows (Windows' Start) | menu (BarDock's menu) | launcher (the menu,
+    /// and the Windows key opens BarDock's launcher).</summary>
+    public string StartButton { get; set; } = "windows";
+    /// <summary>"Clear menu" in Recent items: files opened before this are left out.</summary>
+    public DateTime? RecentClearedAt { get; set; }
     /// <summary>The bar is hidden right now (kept across restarts).</summary>
     public bool BarHidden { get; set; } = false;
     /// <summary>BarDock's own search for apps, files, settings and sums.</summary>

@@ -281,6 +281,15 @@ internal static class WindowTracker
         return Describe(fg);
     }
 
+    /// <summary>The window in front is a minimized one (the last window was just minimized).</summary>
+    public static bool MinimizedInFront()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        IntPtr root = GetAncestor(fg, 3 /* GA_ROOTOWNER */);
+        return IsIconic(root != IntPtr.Zero ? root : fg);
+    }
+
     public static bool IsDesktopForeground()
     {
         IntPtr fg = GetForegroundWindow();

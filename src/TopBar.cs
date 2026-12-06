@@ -166,7 +166,12 @@ internal sealed partial class TopBar : Window
         _chevron.Margin = new Thickness(7, 0, 7, 0);
         _appTitle = Ui.Text("", _sub, 13);
         _appTitle.MaxWidth = 340;
-        var startBtn = Ui.Button(Icons.StartDots(14, _fg), _t, () => SendKeys(VK_LWIN), "Start");
+        var startBtn = Ui.Button(Icons.StartDots(14, _fg), _t, () =>
+        {
+            if (_s.StartButton == "windows") { SendKeys(VK_LWIN); return; }
+            var (x, y, scale) = CardAnchor();
+            StartMenu.ToggleMenu(_hub, x, y, scale);
+        }, "Start");
         var sep = new Border { Width = 1, Height = 16, Background = Theme.Brush(_t.Line), Margin = new Thickness(6, 0, 8, 0) };
         var appRow = Ui.Row(0, _appIcon, _appName);
         _appRow = appRow;
@@ -208,6 +213,11 @@ internal sealed partial class TopBar : Window
         _rightContent.Margin = new Thickness(6, 0, 6, 0);
         SetupSegment(_right, _rightContent, HorizontalAlignment.Right);
         InitExtras(extrasAt);
+        // The sides are placed by the frame loop from their measured widths: when something in them grows or shrinks
+        // on its own (the weather coming back after a change of units, say), place them again, or the right one
+        // hangs off the screen until something else moves.
+        _rightContent.SizeChanged += (_, _) => _loop.Kick();
+        _leftContent.SizeChanged += (_, _) => _loop.Kick();
 
         // ── Centre island ──
         _island.Background = Theme.Brush(_t.PillBg);
@@ -310,7 +320,7 @@ internal sealed partial class TopBar : Window
             // Show() makes the window visible after this runs, so a bar hidden by the shortcut is hidden again once it has drawn.
             if (UserHidden) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ApplyVisibility));
         };
-        ContentRendered += (_, _) => { if (UserHidden && !_peeking) ApplyVisibility(); };
+        ContentRendered += (_, _) => { if (HiddenNow) ApplyVisibility(); };
     }
 
     private void SetupSegment(Border seg, StackPanel content, HorizontalAlignment align)
@@ -693,7 +703,7 @@ internal sealed partial class TopBar : Window
         _scale = GetDpiForWindow(_hwnd) / 96.0;
         if (_scale <= 0) _scale = 1;
         _w = mon.Width / _scale;
-        SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left, mon.Top, mon.Width, (int)Math.Ceiling((_tall ? TallH : BarH + 4) * _scale), SWP_NOACTIVATE | (_hiddenForFullscreen || (UserHidden && !_peeking) ? 0 : SWP_SHOWWINDOW));
+        SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left, mon.Top, mon.Width, (int)Math.Ceiling((_tall ? TallH : BarH + 4) * _scale), SWP_NOACTIVATE | (_hiddenForFullscreen || HiddenNow ? 0 : SWP_SHOWWINDOW));
         _root.Width = _w;
         _appBar?.Reserve((int)Math.Round(BarH * _scale));
         _loop.Kick();
@@ -717,6 +727,7 @@ internal sealed partial class TopBar : Window
         bool attached = WindowTracker.AnyTouchesTop(_hub.Windows, mon, (int)Math.Round(14 * _scale));
         double target = attached ? 1 : 0;
         if (Math.Abs(_attach.Target - target) > 0.001) { _attach.Target = target; _loop.Kick(); }
+        UpdateDodge();
 
         // Current app
         var fg = _hub.Foreground;
@@ -742,7 +753,7 @@ internal sealed partial class TopBar : Window
         WatchPrinter();
 
         // Stay on top of other always-on-top windows now and then.
-        if (!_hiddenForFullscreen && !(UserHidden && !_peeking) && !_menuOpen && !ForeignPopupOpen()) SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!_hiddenForFullscreen && !HiddenNow && !_menuOpen && !ForeignPopupOpen()) SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     /// <summary>
