@@ -261,6 +261,7 @@ internal sealed class SettingsWindow : Window
                 Add(Toggle("Recent apps", "The last 3 apps you closed, after a divider, a little faded", _s.DockRecent, on =>
                 {
                     _s.DockRecent = on;
+                    if (!on) _s.RecentApps.Clear();
                     App.Current_.DockWindow?.PinsChanged();
                 }));
                 Add(Row("Downloads opens as", "Fan: the newest files in a curve. Grid: the whole folder as icons. List: a menu, with subfolders beside it", Segments(ViewOptions, _s.DownloadsView, k => _s.DownloadsView = k)));
