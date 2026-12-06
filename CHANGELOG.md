@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.12
+
+**A fuller first run**
+
+- **New installs start with more on:** the theme follows Windows' light and
+  dark mode, and the Control Center with its Wi-Fi and Bluetooth lists,
+  Search (Alt+Space), the calendar, BarDock's Start menu, the File Explorer
+  buttons, the shortcut to hide the bar, brightness and BarDock's volume
+  pop-up in the clock, and the dock's badges, progress bars, bounce,
+  attention dot and recent apps. Weather, system info, 3D printers, window
+  tabs, the app menu, a dock per desktop, hot corners and the wallpaper
+  accent stay off. Every one of them still has its own switch.
+- **Updating keeps your choices.** Nothing you had set changes.
+
+**What's new**
+
+- **A What's new window** opens once after an update. It lists what the
+  update added and what is now on for new installs but off for you, each
+  with its switch, plus **Turn all on** and **Done**. Nothing changes until
+  you flip something. Open it again from Settings → General → What's new, or
+  turn it off there (or on the setup's first page).
+
+**Fixes**
+
+- **The bar's Wi-Fi and volume icons open BarDock's Control Center** when it
+  is on, the Wi-Fi icon straight to the network list, instead of Windows'
+  quick settings.
+- **A Wi-Fi or Bluetooth list's own switch** now shows the right state when
+  the list is opened from the bar's icon.
+- **The setup and What's new windows open in front** of whatever window was
+  active when BarDock started.
+
 ## 0.11
 
 Everything new here starts off: turn on what you want in Settings, or in the

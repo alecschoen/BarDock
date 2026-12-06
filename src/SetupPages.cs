@@ -8,8 +8,8 @@ using System.Windows.Media;
 namespace BarDock;
 
 /// <summary>
-/// The first-run setup: the settings window, one page per area, with Back and Next. It opens once (also once for
-/// people updating, since everything new starts off) and again from Settings › General. Its switches are the
+/// The first-run setup: the settings window, one page per area, with Back and Next. It opens once
+/// (on the first run; after updates the What's new window offers the new things) and again from Settings › General. Its switches are the
 /// same ones as in Settings.
 /// </summary>
 internal sealed partial class SettingsWindow
@@ -40,7 +40,7 @@ internal sealed partial class SettingsWindow
             if (!hub.Settings.SetupDone) { hub.Settings.SetupDone = true; hub.Settings.Save(); }
         };
         w.Show();
-        w.Activate();
+        w.ToFront();
     }
 
     private void RenderSetup()
@@ -70,6 +70,7 @@ internal sealed partial class SettingsWindow
                     _s.CheckForUpdates = on;
                     Updater.SettingChanged();
                 }));
+                Add(Toggle("Show what’s new after updating", "Once after each update, the new features to switch on", _s.WhatsNew, on => _s.WhatsNew = on));
                 break;
             case 1:
                 Add(Row("Theme", null, Segments(new[] { ("auto", "Automatic"), ("dark", "Dark"), ("light", "Light") }, _s.AutoTheme ? "auto" : _s.Dark ? "dark" : "light", k => _s.Theme = k)));

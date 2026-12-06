@@ -35,7 +35,7 @@ internal sealed class StackFolder
 /// <summary>Stored in %APPDATA%\BarDock\settings.json. Edit it and choose Restart from the bar's menu.</summary>
 internal sealed class Settings
 {
-    public string Theme { get; set; } = "dark";            // dark | light | auto (follows Windows)
+    public string Theme { get; set; } = "auto";            // dark | light | auto (follows Windows)
     public string Accent { get; set; } = "#3B82F6";
     public bool Use24Hour { get; set; } = true;
     public bool ShowWindowTitle { get; set; } = false;
@@ -49,9 +49,9 @@ internal sealed class Settings
     public string DockMotion { get; set; } = "wave";
     public bool DockShowRunning { get; set; } = true;
     /// <summary>The clock island shows the brightness when it changes, like it does the volume.</summary>
-    public bool BrightnessIsland { get; set; } = false;
+    public bool BrightnessIsland { get; set; } = true;
     /// <summary>BarDock answers the keyboard's volume keys itself, so Windows' own volume pop-up stays away.</summary>
-    public bool VolumeKeys { get; set; } = false;
+    public bool VolumeKeys { get; set; } = true;
     /// <summary>A divider between the pinned apps and the open ones that aren't pinned.</summary>
     public bool DockDivider { get; set; } = false;
     /// <summary>Keep the Downloads stack in the dock.</summary>
@@ -60,7 +60,7 @@ internal sealed class Settings
     /// <summary>Only the windows on the virtual desktop you're on count as open in the dock.</summary>
     public bool DockThisDesktop { get; set; } = false;
     /// <summary>Show the last few apps you closed (that aren't pinned) after a divider.</summary>
-    public bool DockRecent { get; set; } = false;
+    public bool DockRecent { get; set; } = true;
     /// <summary>Those apps, newest first (at most 3).</summary>
     public List<PinnedApp> RecentApps { get; set; } = new();
     public string DownloadsSort { get; set; } = "date";   // date | name | kind
@@ -81,17 +81,17 @@ internal sealed class Settings
     public List<string> TrayOrder { get; set; } = new();
     // ── Dock: what apps ask for (all off until you turn them on) ──
     /// <summary>An app that wants your attention hops a few times in the dock.</summary>
-    public bool DockBounce { get; set; } = false;
+    public bool DockBounce { get; set; } = true;
     /// <summary>After the hops, an orange dot stays on the app until you open it.</summary>
-    public bool DockAttentionDot { get; set; } = false;
+    public bool DockAttentionDot { get; set; } = true;
     /// <summary>Counts apps put on their taskbar button (unread mail, say), on the dock icon.</summary>
-    public bool DockBadges { get; set; } = false;
+    public bool DockBadges { get; set; } = true;
     /// <summary>A bar on the dock icon while an app shows progress (a download, a copy).</summary>
-    public bool DockProgress { get; set; } = false;
+    public bool DockProgress { get; set; } = true;
 
-    // ── Top bar extras (all off until you turn them on) ──
+    // ── Top bar extras (the ones that need nothing set up start on; see Features for what changed when) ──
     /// <summary>Clicking the clock opens a month calendar with today's events.</summary>
-    public bool Calendar { get; set; } = false;
+    public bool Calendar { get; set; } = true;
     /// <summary>Calendar links (ICS) to read events from, encrypted for this Windows user.</summary>
     public List<string> CalendarFeedsProtected { get; set; } = new();
     /// <summary>The temperature in the bar, with a forecast card.</summary>
@@ -102,35 +102,35 @@ internal sealed class Settings
     /// <summary>c | f</summary>
     public string WeatherUnit { get; set; } = "c";
     /// <summary>A Control Center button: Wi-Fi, Bluetooth, dark mode, night light, brightness and sound.</summary>
-    public bool ControlCenter { get; set; } = false;
+    public bool ControlCenter { get; set; } = true;
     /// <summary>An arrow on the Control Center's Wi-Fi and Bluetooth tiles opens the networks or devices around.</summary>
-    public bool ControlCenterLists { get; set; } = false;
+    public bool ControlCenterLists { get; set; } = true;
     /// <summary>CPU, memory and network speed in the bar.</summary>
     public bool SystemMonitor { get; set; } = false;
     /// <summary>A running 3D print shows in the clock island.</summary>
     public bool Printer3D { get; set; } = false;
     public PrinterSettings Printer { get; set; } = new();
     /// <summary>Buttons for File Explorer (new folder, copy path…) when it's in front.</summary>
-    public bool ExplorerActions { get; set; } = false;
+    public bool ExplorerActions { get; set; } = true;
     /// <summary>The front app's windows as tabs in the bar.</summary>
     public bool WindowTabs { get; set; } = false;
     /// <summary>Clicking the app's name opens a menu for it (windows, minimise, quit…).</summary>
     public bool AppMenu { get; set; } = false;
     /// <summary>A shortcut hides the bar; push the mouse to the top edge to peek at it.</summary>
-    public bool BarHideKey { get; set; } = false;
+    public bool BarHideKey { get; set; } = true;
     public string BarHideShortcut { get; set; } = "Win+Ctrl+B";
     /// <summary>What "hidden" means: "dodge" (out of the way only while a window reaches into its strip, like the
     /// dock) or "always" (gone until you push the mouse against the top edge).</summary>
     public string BarHideMode { get; set; } = "dodge";
     /// <summary>The bar's Start button: windows (Windows' Start) | menu (BarDock's menu) | launcher (the menu,
     /// and the Windows key opens BarDock's launcher).</summary>
-    public string StartButton { get; set; } = "windows";
+    public string StartButton { get; set; } = "menu";
     /// <summary>"Clear menu" in Recent items: files opened before this are left out.</summary>
     public DateTime? RecentClearedAt { get; set; }
     /// <summary>The bar is hidden right now (kept across restarts).</summary>
     public bool BarHidden { get; set; } = false;
     /// <summary>BarDock's own search for apps, files, settings and sums.</summary>
-    public bool Search { get; set; } = false;
+    public bool Search { get; set; } = true;
     public string SearchShortcut { get; set; } = "Alt+Space";
 
     // ── Screens ──
@@ -152,6 +152,10 @@ internal sealed class Settings
 
     /// <summary>The first-run setup has been shown.</summary>
     public bool SetupDone { get; set; } = false;
+    /// <summary>The version that ran last (major.minor): after an update, what's new since then is offered once.</summary>
+    public string LastVersion { get; set; } = "";
+    /// <summary>After an update, a window lists the new features (and ones now on by default) to switch on.</summary>
+    public bool WhatsNew { get; set; } = true;
 
     /// <summary>Look for a new version on GitHub once a day and offer it.</summary>
     public bool CheckForUpdates { get; set; } = true;

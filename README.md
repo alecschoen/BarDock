@@ -129,6 +129,9 @@ straight away, colours and icon size included: the bar and dock are redrawn
 in a moment, without restarting BarDock. The Dock section lists the dock's
 apps: drag to reorder, or × to remove one.
 
+After an update, a **What's new** window opens once with the new features
+and their switches; it's under General in Settings too.
+
 <p align="center">
   <img src="docs/images/settings.png" width="620" alt="The settings window on the Dock section, with a live preview of the dock above its settings">
 </p>
@@ -287,7 +290,7 @@ choose **Restart BarDock** from the bar's menu.
 
 | Setting | Values |
 |---|---|
-| `theme` | `dark`, `light` or `auto` (follows Windows' mode) |
+| `theme` | `dark`, `light` or `auto` (follows Windows' mode; the default) |
 | `accent` | colour, e.g. `#3B82F6` |
 | `use24Hour` | `true` / `false` |
 | `showWindowTitle` | also show the window title next to the app name |
@@ -308,11 +311,15 @@ choose **Restart BarDock** from the bar's menu.
 | `trayPinned` | tray icons kept in the bar, in order (`null` follows Windows) |
 | `trayOrder` | the order of the other icons in the Background apps card |
 | `checkForUpdates` | look for a new version once a day (`true` / `false`) |
+| `whatsNew` | show the What's new window once after an update (`true` / `false`) |
+| `lastVersion` | the version that ran last (`0.12`); BarDock keeps it to know when it was updated |
 
 The extras have their own keys (`weather`, `calendar`, `search`,
 `controlCenterLists`, `startButton`, `barHideMode`, `barScreens`,
 `cornerTopLeft`…); the settings window and the setup window set
-them all.
+them all. Extras that need nothing set up start on in a new install; the
+ones that need a place, a printer or a habit change (weather, system info,
+printers, window tabs, the app menu, hot corners) start off.
 
 `path` in a pin can be an `.exe`, a `.lnk` shortcut, a folder,
 `shell:AppsFolder\<app id>` for Store apps, or a URI such as `ms-settings:`.
@@ -354,6 +361,8 @@ src/
   MouseHook.cs              clicks outside BarDock's windows
   Updater.cs                checks GitHub releases, downloads, swaps the exe
   SetupPages.cs             the first-run setup window
+  WhatsNewPage.cs           the What's new window after an update
+  Features.cs               the features it offers, and when each came
   SettingsExtras.cs         settings for the extras, screens and hot corners
   Screens.cs                which screens get a bar and a dock
   HotCorners.cs, Hotkeys.cs hot corners and keyboard shortcuts
@@ -387,6 +396,9 @@ docs/images/                icon and screenshots
   icons back to the Windows taskbar.
 - Virtual desktops are read from where Explorer keeps them; switching uses
   the Windows shortcut keys.
+- A laptop's brightness keys still show Windows' own brightness pop-up, next
+  to the clock's. BarDock can't yet stop that one the way it does for the
+  volume keys.
 
 ## Credits
 

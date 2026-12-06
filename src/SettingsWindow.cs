@@ -194,6 +194,7 @@ internal sealed partial class SettingsWindow : Window
 
     private void Render()
     {
+        if (_news != null) { RenderNews(); RenderBanner(); return; }
         if (_step >= 0) { RenderSetup(); RenderPreview(); RenderBanner(); return; }
         var sec = Sections.First(x => x.Id == _section);
         _title.Text = sec.Name;
@@ -223,6 +224,8 @@ internal sealed partial class SettingsWindow : Window
                     Updater.Available is { } update
                         ? TextButton("Update to " + Updater.Show(update.Version), () => Updater.Install(update))
                         : TextButton(Updater.Busy ? "Checking…" : "Check now", () => _ = Updater.CheckAsync(offer: false))));
+                Add(Row("What’s new", "What version " + Features.Show(Features.Current) + " added, with its switches", TextButton("Show", () => { Close(); OpenWhatsNew(_hub); })));
+                Add(Toggle("Show what’s new after updating", "Once after each update, the new features to switch on", _s.WhatsNew, on => _s.WhatsNew = on));
                 Add(Row("First-run setup", "The pages that came up the first time, one area at a time", TextButton("Run again", () => { Close(); OpenSetup(_hub); })));
                 Add(Row("Settings file", "Everything here, as text, for anything this window doesn't cover",
                     TextButton("Open", () =>
@@ -782,6 +785,13 @@ internal sealed partial class SettingsWindow : Window
     {
         if (_open is not { } w || ReferenceEquals(w._t, hub.Theme)) return;
         double left = w.Left, top = w.Top;
+        if (w._news is { } news)
+        {
+            w.Close();
+            OpenWhatsNew(hub, news);
+            if (_open is { } nw) { nw.WindowStartupLocation = WindowStartupLocation.Manual; nw.Left = left; nw.Top = top; }
+            return;
+        }
         string section = w._section;
         int step = w._step;
         bool setup = step >= 0;

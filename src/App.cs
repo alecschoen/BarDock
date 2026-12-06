@@ -249,9 +249,9 @@ public sealed class App : Application
         };
         Log.Write("started " + typeof(App).Assembly.GetName().Version);
         Updater.Start(settings);
-        // The first-run setup, once. People updating see it once too: everything new in it starts off.
-        if (!settings.SetupDone && _hub != null)
-            Dispatcher.BeginInvoke(new Action(() => SettingsWindow.OpenSetup(_hub)), DispatcherPriority.ApplicationIdle);
+        // The first-run setup once; after an update, what's new since the version that ran before.
+        if (_hub != null)
+            Dispatcher.BeginInvoke(new Action(() => SettingsWindow.AfterStart(_hub)), DispatcherPriority.ApplicationIdle);
     }
 
     /// <summary>Explorer was restarted: hide the new taskbar and reserve the top strip again.</summary>
