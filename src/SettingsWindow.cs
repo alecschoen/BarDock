@@ -247,7 +247,8 @@ internal sealed class SettingsWindow : Window
                     App.Current_.DockWindow?.PinsChanged();
                 }));
                 Add(Toggle("Window previews on hover", null, _s.DockPreviews, on => _s.DockPreviews = on));
-                Add(Row("Downloads order", "The order files fan out in; each stack has its own in its right-click menu", Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
+                Add(Row("Downloads opens as", "Fan: the newest files in a curve. Grid: the whole folder as icons. List: a menu, with subfolders beside it", Segments(ViewOptions, _s.DownloadsView, k => _s.DownloadsView = k)));
+                Add(Row("Downloads order", "Each stack has its own order and view in its right-click menu", Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
                 Add(AppsRow());
                 Add(StacksRow());
                 break;
@@ -438,6 +439,8 @@ internal sealed class SettingsWindow : Window
 
     // ───────────────────────── the dock's stacks ─────────────────────────
 
+    private static readonly (string, string)[] ViewOptions = { ("fan", "Fan"), ("grid", "Grid"), ("list", "List") };
+
     private StackPanel StacksRow()
     {
         var box = new StackPanel { Margin = new Thickness(14, 10, 14, 12) };
@@ -448,7 +451,7 @@ internal sealed class SettingsWindow : Window
         head.Children.Add(add);
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(Ui.Text("Stacks", _fg, 13));
-        var note = Ui.Text("Folders next to Downloads that fan out their newest files. You can also drag a folder onto the dock, right of the divider.", _sub, 11.5);
+        var note = Ui.Text("Folders next to Downloads, each opening as a Fan, Grid or List. You can also drag a folder onto the dock, right of the divider.", _sub, 11.5);
         note.TextWrapping = TextWrapping.Wrap;
         note.Margin = new Thickness(0, 2, 12, 8);
         titles.Children.Add(note);
@@ -465,11 +468,16 @@ internal sealed class SettingsWindow : Window
                 Render();
             }, "Remove " + Launcher.FolderName(st.Path) + " from the dock", 30);
             remove.CornerRadius = new CornerRadius(7);
+            var view = Segments(ViewOptions, st.View, k => st.View = k);
+            view.VerticalAlignment = VerticalAlignment.Center;
+            view.Margin = new Thickness(10, 0, 6, 0);
             var d = new DockPanel { LastChildFill = true };
             DockPanel.SetDock(icon, System.Windows.Controls.Dock.Left);
             DockPanel.SetDock(remove, System.Windows.Controls.Dock.Right);
+            DockPanel.SetDock(view, System.Windows.Controls.Dock.Right);
             d.Children.Add(icon);
             d.Children.Add(remove);
+            d.Children.Add(view);
             var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             names.Children.Add(Ui.Text(Launcher.FolderName(st.Path), _fg, 13));
             var where = Ui.Text(st.Path, _sub, 11);

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Stacks open as a Fan, a Grid or a List.** Grid shows the whole folder as
+  big icons and goes into subfolders in place; List is a menu with names and
+  dates, and subfolders open beside it. Right-click a stack → View as, or set
+  it in Settings → Dock. Downloads stays a Fan; folders you add start as a
+  Grid.
+- **Close a window from its preview.** Hovering over a window's preview in
+  the dock shows a × in its corner.
 - **Any folder can be a stack.** Drag a folder from File Explorer onto the
   dock, right of the divider: a gap opens and it's kept there, next to
   Downloads. Or add one in Settings → Dock → Stacks. Each stack fans out its

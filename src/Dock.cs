@@ -121,6 +121,8 @@ internal sealed class Dock : Window
     private Item? _previewItem;
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private DateTime _previewLeave = DateTime.MaxValue;
+    /// <summary>Where the mouse was when a window was closed from the preview: the card, now smaller, stays until it moves.</summary>
+    private POINT? _previewHoldAt;
 
     public Dock(Hub hub)
     {
@@ -514,7 +516,7 @@ internal sealed class Dock : Window
         HidePreview();
         switch (it.Kind)
         {
-            case Kind.Stack: SetFan(!(_fanOpen && _fanStack == it), it); return;
+            case Kind.Stack: OpenStack(it); return;
             case Kind.Trash: Launcher.Launch("shell:RecycleBinFolder"); return;
         }
         SetFan(false);
@@ -543,11 +545,64 @@ internal sealed class Dock : Window
 
     private Item? _menuItem;
 
+    // ───────────────────────── stacks: Grid and List ─────────────────────────
+
+    private StackView? _view;
+    private Item? _viewStack;
+    private DateTime _viewClosedAt = DateTime.MinValue;
+
+    private StackFolder? StackOf(Item it) => _s.Stacks.FirstOrDefault(x => "stack:" + x.Path.ToLowerInvariant() == it.Key);
+    private string ViewOf(Item it) => it.Key == "downloads" ? _s.DownloadsView : StackOf(it)?.View ?? "grid";
+    private string SortOf(Item it) => it.Key == "downloads" ? _s.DownloadsSort : StackOf(it)?.Sort ?? "date";
+
+    /// <summary>Click on a stack: open it the way it's set to (Fan, Grid or List), or close it if it's open.</summary>
+    private void OpenStack(Item it)
+    {
+        string view = ViewOf(it);
+        if (view is not ("grid" or "list"))
+        {
+            CloseView();
+            SetFan(!(_fanOpen && _fanStack == it), it);
+            return;
+        }
+        // Clicking the stack again closes it. Usually the press has already done that (it's a click outside
+        // the panel), so a panel of this stack that closed a moment ago stays closed.
+        if (_view != null && _viewStack == it) { CloseView(); return; }
+        if (_viewStack == it && (DateTime.Now - _viewClosedAt).TotalMilliseconds < 400) return;
+        if (it.Folder is not string folder || _hwnd == IntPtr.Zero) return;
+        SetFan(false);
+        CloseView();
+        HidePreview();
+        var v = new StackView(_t, _s.Blur, folder, SortOf(it), grid: view == "grid");
+        _view = v;
+        _viewStack = it;
+        _menuOpen = true;
+        _menuItem = it;
+        v.Menu.Closed += (_, _) =>
+        {
+            if (_view != v) return;
+            _view = null;
+            _viewClosedAt = DateTime.Now;
+            _menuOpen = false;
+            _menuItem = null;
+            UpdateHidden();
+            _loop.Kick();
+        };
+        GetWindowRect(_hwnd, out RECT wr);
+        int cx = wr.Left + (int)Math.Round((it.X + it.Size / 2) * _scale);
+        int edge = wr.Top + (int)Math.Round((Canvas.GetTop(it.Tile) - 12) * _scale);
+        v.OpenAbove(cx, edge, _scale);
+        _loop.Kick();
+    }
+
+    private void CloseView() => _view?.Menu.CloseMenu();
+
     /// <summary>The right-click menu for a dock item, in the glass style of mockup D4.</summary>
     private void ShowMenu(Item it)
     {
         if (it.Kind == Kind.Separator || _hwnd == IntPtr.Zero) return;
         HidePreview();
+        CloseView();
         SetFan(false);
         var m = new GlassMenu(_t, _s.Blur);
         var icon = (it.Tile.Background as ImageBrush)?.ImageSource;
@@ -602,6 +657,16 @@ internal sealed class Dock : Window
             m.Header(icon, _t.Accent, MenuIcons.Folder, it.Name, count == 1 ? "1 item" : count + " items");
             m.Separator();
             m.Item("Open " + it.Name, MenuIcons.Open, () => Launcher.Launch(folder));
+            m.Separator();
+            m.Caption("View as");
+            string view = ViewOf(it);
+            foreach (var (key, label) in new[] { ("fan", "Fan"), ("grid", "Grid"), ("list", "List") })
+                m.Radio(label, view == key, () =>
+                {
+                    if (downloads) _s.DownloadsView = key;
+                    else if (st != null) st.View = key;
+                    _s.Save();
+                });
             m.Separator();
             m.Caption("Sort by");
             string sort = downloads ? _s.DownloadsSort : st?.Sort ?? "date";
@@ -672,6 +737,18 @@ internal sealed class Dock : Window
         {
             _preview = new WindowPreview(_t, _s.Blur);
             _preview.Picked += hwnd => { HidePreview(); Native.Activate(hwnd); _hub.Refresh(); };
+            _preview.CloseRequested += hwnd =>
+            {
+                // Ask the window to close, like its own × (an app can still ask to save first).
+                PostMessage(hwnd, WM_SYSCOMMAND, new IntPtr(SC_CLOSE), IntPtr.Zero);
+                if (GetCursorPos(out POINT at)) _previewHoldAt = at;
+                foreach (int ms in new[] { 300, 1000 })
+                {
+                    var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+                    t.Tick += (_, _) => { t.Stop(); _hub.Refresh(); };
+                    t.Start();
+                }
+            };
         }
         _previewItem = it;
         _previewLeave = DateTime.MaxValue;
@@ -696,6 +773,7 @@ internal sealed class Dock : Window
         _preview = null;
         _previewItem = null;
         _previewLeave = DateTime.MaxValue;
+        _previewHoldAt = null;
         _loop.Kick();
     }
 
@@ -710,6 +788,11 @@ internal sealed class Dock : Window
         int l = wr.Left + P(it.X) - 4, r = wr.Left + P(it.X + it.Size) + 4;
         bool overBridge = p.X >= l && p.X <= r && p.Y >= card.Bottom - 2 && p.Y <= wr.Bottom;
         bool over = _preview.Contains(p) || overBridge || _hoverItem == it;
+        if (_previewHoldAt is POINT h)
+        {
+            if (Math.Abs(p.X - h.X) <= 4 && Math.Abs(p.Y - h.Y) <= 4) over = true;
+            else _previewHoldAt = null;
+        }
         if (over) _previewLeave = DateTime.MaxValue;
         else if (_previewLeave == DateTime.MaxValue) _previewLeave = DateTime.Now;
         else if ((DateTime.Now - _previewLeave).TotalMilliseconds > 250) HidePreview();

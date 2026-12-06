@@ -56,7 +56,8 @@ Pinned apps come first, then other open apps, then the stacks and the Recycle
 Bin. Icons magnify under the mouse; turn that off and they rise in a gentle
 wave instead, without changing size. Clicking an icon
 starts the app, switches to it, or cycles through its windows. Hovering over a
-running app shows live previews of its windows:
+running app shows live previews of its windows; click one to switch to it, or
+the × in its corner to close it:
 
 <p align="center">
   <img src="docs/images/preview.png" width="560" alt="A live window preview above Notepad's icon in the dock">
@@ -79,6 +80,17 @@ drag it from File Explorer onto the dock, right of the divider, or use
 **Settings → Dock → Stacks → Add a folder…**. Documents, Desktop, Pictures,
 Music and Videos get their own symbol on the folder.
 
+Each stack opens in one of three ways, picked in its right-click menu under
+**View as** or in Settings:
+
+- **Fan**: the newest files rise in a curve. Downloads starts this way.
+- **Grid**: a panel of big icons with the whole folder, folders first. Click a
+  folder to go into it; the arrow at the top brings you back. Folders you add
+  start this way.
+- **List**: a menu with a small icon, the name and the date on each line.
+  Point at a folder and its contents open beside it, so you can reach a file
+  a few folders down without opening File Explorer.
+
 <p align="center">
   <img src="docs/images/downloads.png" width="560" alt="The Downloads stack fanned out above the dock, listing the newest files">
 </p>
@@ -86,7 +98,8 @@ Music and Videos get their own symbol on the folder.
 Click a file to open it, or drag it out to a folder, the Recycle Bin or an
 app, the same as from File Explorer. Right-click a file for Open, Open with…,
 Show in File Explorer, Copy, Copy as path and Move to Recycle Bin. Right-click
-a stack to sort it by date, name or kind, or to remove it from the dock.
+a stack to change its view, sort it by date, name or kind, or remove it from
+the dock.
 
 ### Background apps
 
@@ -129,9 +142,9 @@ remove one.
 - Virtual desktop dots, the app in front (and optionally the window title)
 - Tray icons hosted by BarDock itself, with glass-style menus, pinning and
   drag-to-reorder
-- Dock with pinned and running apps, magnification (or a gentle wave), live window previews,
+- Dock with pinned and running apps, magnification (or a gentle wave), live window previews (with a × to close a window),
   drag-to-reorder and file drops
-- Stacks for Downloads and any folder you add, fanning out the newest files,
+- Stacks for Downloads and any folder you add, shown as a fan, a grid or a list,
   with drag-out, drop-in and File Explorer's right-click actions
 - Recycle Bin whose icon shows whether it's empty, and that can empty it
 - Three ways to hide the dock: when covered, always, or never
@@ -239,8 +252,9 @@ choose **Restart BarDock** from the bar's menu.
 | `dockShowRunning` | show open apps that aren't pinned |
 | `dockPreviews` | window previews when hovering over an app |
 | `downloadsSort` | `date`, `name` or `kind` |
+| `downloadsView` | `fan`, `grid` or `list` |
 | `pinned` | list of `{ "name", "path", "args", "match" }` |
-| `stacks` | folders after Downloads: list of `{ "path", "sort" }` |
+| `stacks` | folders after Downloads: list of `{ "path", "sort", "view" }` |
 | `tray` | `false` leaves the tray icons with the Windows taskbar |
 | `trayGlassMenus` | `false` shows tray apps' own Windows-style menus |
 | `trayPinned` | tray icons kept in the bar, in order (`null` follows Windows) |
@@ -266,6 +280,7 @@ src/
   TaskbarHider.cs           hides and restores the Windows taskbar
   Dock.cs                   the dock: icons, magnify, drag, hiding
   Folder.cs                 a stack's folder, drawn so it can open
+  StackView.cs              a stack's Grid and List views
   FileDrag.cs               dragging files out, File Explorer style
   WindowPreview.cs          live window thumbnails above dock icons
   WindowTracker.cs          open windows and friendly app names

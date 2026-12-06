@@ -15,7 +15,8 @@ namespace BarDock;
 
 /// <summary>
 /// Live previews of an app's windows, shown above its dock icon (mockup D4): the app's name, then one live
-/// thumbnail per window with its title underneath. Click a thumbnail to switch to that window.
+/// thumbnail per window with its title underneath. Click a thumbnail to switch to that window; the × that
+/// shows on the one under the mouse closes it.
 ///
 /// How it's drawn: Windows paints live thumbnails only onto ordinary windows, so the thumbnails go onto a
 /// blurred pane (the same kind of window as the bar's blur) that sits right under this see-through window.
@@ -43,6 +44,9 @@ internal sealed class WindowPreview : Window
 
     /// <summary>Raised when a thumbnail is clicked (the window to switch to).</summary>
     public event Action<IntPtr>? Picked;
+
+    /// <summary>Raised when a thumbnail's × is clicked (the window to close).</summary>
+    public event Action<IntPtr>? CloseRequested;
 
     public WindowPreview(Theme t, bool blur)
     {
@@ -207,21 +211,52 @@ internal sealed class WindowPreview : Window
             _canvas.Children.Add(title);
 
             // The click target: invisible (alpha 1) so the thumbnail shows through but clicks land here.
-            var outline = new Border
+            var cell = new Grid
             {
-                Width = BoxW + 6, Height = BoxH + 6, CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent,
+                Width = BoxW + 6, Height = BoxH + 6,
                 Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), Cursor = Cursors.Arrow,
             };
-            Canvas.SetLeft(outline, box.X - 3); Canvas.SetTop(outline, box.Y - 3);
+            var outline = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent };
+            cell.Children.Add(outline);
+            Canvas.SetLeft(cell, box.X - 3); Canvas.SetTop(cell, box.Y - 3);
             var hwnd = w.Hwnd;
-            outline.MouseEnter += (_, _) => { outline.BorderBrush = _accent; title.Foreground = _fg; };
-            outline.MouseLeave += (_, _) => { outline.BorderBrush = Brushes.Transparent; title.Foreground = _sub; };
-            outline.MouseLeftButtonDown += (_, e) => e.Handled = true;
-            outline.MouseLeftButtonUp += (_, e) => { e.Handled = true; Picked?.Invoke(hwnd); };
-            Ui.AutomationName(outline, w.Title);
-            _canvas.Children.Add(outline);
+
+            // × in the corner of the picture (of the box, for a minimized window), shown while the mouse is on it.
+            var pic = hole.IsEmpty ? box : hole;
+            var close = CloseButton(() => CloseRequested?.Invoke(hwnd), w.Title);
+            close.HorizontalAlignment = HorizontalAlignment.Right;
+            close.VerticalAlignment = VerticalAlignment.Top;
+            close.Margin = new Thickness(0, pic.Top - (box.Y - 3) + 5, box.Right + 3 - pic.Right + 5, 0);
+            close.Visibility = Visibility.Hidden;
+            cell.Children.Add(close);
+
+            cell.MouseEnter += (_, _) => { outline.BorderBrush = _accent; title.Foreground = _fg; close.Visibility = Visibility.Visible; };
+            cell.MouseLeave += (_, _) => { outline.BorderBrush = Brushes.Transparent; title.Foreground = _sub; close.Visibility = Visibility.Hidden; };
+            cell.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            cell.MouseLeftButtonUp += (_, e) => { e.Handled = true; Picked?.Invoke(hwnd); };
+            Ui.AutomationName(cell, w.Title);
+            _canvas.Children.Add(cell);
         }
+    }
+
+    /// <summary>A small round ×: dark glass, red under the mouse.</summary>
+    private static Border CloseButton(Action onClick, string title)
+    {
+        var normal = Theme.Brush(Color.FromArgb(225, 24, 24, 30));
+        var hot = Theme.Brush(Color.FromRgb(0xE0, 0x3E, 0x3E));
+        var b = new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Background = normal,
+            BorderBrush = Theme.Brush(Color.FromArgb(70, 255, 255, 255)), BorderThickness = new Thickness(1),
+            Child = Icons.Line(MenuIcons.Close, 10, Brushes.White, 2.2), Cursor = Cursors.Arrow,
+        };
+        if (b.Child is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Center; fe.VerticalAlignment = VerticalAlignment.Center; }
+        b.MouseEnter += (_, _) => b.Background = hot;
+        b.MouseLeave += (_, _) => b.Background = normal;
+        b.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
+        Ui.AutomationName(b, "Close " + title);
+        return b;
     }
 
     private void ClearThumbs()

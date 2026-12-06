@@ -365,9 +365,17 @@ internal sealed class GlassMenu : Window
     /// above = the menu's bottom sits at edgeY, centred on anchorX (dock);
     /// below = its top sits at edgeY, starting a little left of anchorX (top bar).
     /// </summary>
-    public void Open(int anchorX, int edgeY, bool above, double scale, bool alignRight = false)
+    /// <param name="parent">Open as a submenu of this menu (a stack's List view opens its folders this way):
+    /// the parent stays open under it, and clicks in either count as inside.</param>
+    public void Open(int anchorX, int edgeY, bool above, double scale, bool alignRight = false, GlassMenu? parent = null)
     {
-        if (Current != null && Current != this && Current.HostsMenus && !Current._closing)
+        if (parent != null && !parent._closing)
+        {
+            parent._child?.CloseMenu();
+            _parent = parent;
+            parent._child = this;
+        }
+        else if (Current != null && Current != this && Current.HostsMenus && !Current._closing)
         {
             Current._child?.CloseMenu();
             _parent = Current;
@@ -398,7 +406,8 @@ internal sealed class GlassMenu : Window
         _hook = MouseHook.Listen(pt =>
         {
             if (_closing) return;
-            bool inside = Contains(_cardPx, pt) || (_child != null && Contains(_child._cardPx, pt));
+            bool inside = false;
+            for (var mm = this; mm != null && !inside; mm = mm._child) inside = Contains(mm._cardPx, pt);
             if (!inside) CloseMenu();
         });
     }
@@ -418,6 +427,9 @@ internal sealed class GlassMenu : Window
     public void Relayout()
     {
         if (_closing || _hwnd == IntPtr.Zero) return;
+        // Changed content only marks its own element dirty; a layout pass carries that up to the
+        // card, so the Measure in Layout sees the new size instead of the last one.
+        UpdateLayout();
         Layout();
     }
 
@@ -480,7 +492,7 @@ internal sealed class GlassMenu : Window
                 if (parent._closing) return;
                 GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
                 if (pid != (uint)Environment.ProcessId && DateTime.Now >= parent._holdUntil) parent.CloseMenu();
-                else if (GetForegroundWindow() != parent._hwnd) { parent.Activate(); SetForegroundWindow(parent._hwnd); }
+                else if (GetForegroundWindow() != parent._hwnd && !parent.Quiet) { parent.Activate(); SetForegroundWindow(parent._hwnd); }
             }));
         }
         else if (Current == this) Current = null;

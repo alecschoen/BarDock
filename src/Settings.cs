@@ -21,6 +21,8 @@ internal sealed class StackFolder
 {
     public string Path { get; set; } = "";
     public string Sort { get; set; } = "date";   // date | name | kind
+    /// <summary>How it opens: fan (newest files in a curve), grid (a panel of the whole folder) or list (a menu with subfolders).</summary>
+    public string View { get; set; } = "grid";
 }
 
 /// <summary>Stored in %APPDATA%\BarDock\settings.json. Edit it and choose Restart from the bar's menu.</summary>
@@ -39,6 +41,8 @@ internal sealed class Settings
     public bool DockShowRunning { get; set; } = true;
     public bool DockPreviews { get; set; } = true;
     public string DownloadsSort { get; set; } = "date";   // date | name | kind
+    /// <summary>How Downloads opens: fan | grid | list.</summary>
+    public string DownloadsView { get; set; } = "fan";
     public List<PinnedApp> Pinned { get; set; } = new();
     /// <summary>Folders shown as stacks after Downloads.</summary>
     public List<StackFolder> Stacks { get; set; } = new();

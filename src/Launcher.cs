@@ -181,6 +181,31 @@ internal static class Launcher
         catch (Exception ex) { Log.Write("stack " + folder + ": " + ex.Message); return new(); }
     }
 
+    /// <summary>
+    /// Everything visible in a folder for a stack's Grid or List view: folders first, then files, each in
+    /// <paramref name="sort"/> order (date = newest first). At most <paramref name="max"/>; <paramref name="total"/> says how many there are.
+    /// </summary>
+    public static List<FileSystemInfo> FolderItems(string folder, string sort, int max, out int total)
+    {
+        total = 0;
+        try
+        {
+            var all = new DirectoryInfo(folder).EnumerateFileSystemInfos()
+                .Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0
+                         && !f.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            total = all.Count;
+            IEnumerable<FileSystemInfo> sorted = sort switch
+            {
+                "name" => all.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase),
+                "kind" => all.OrderBy(f => f.Extension, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase),
+                _ => all.OrderByDescending(f => f.LastWriteTime),
+            };
+            return sorted.OrderBy(f => f is DirectoryInfo ? 0 : 1).Take(max).ToList(); // OrderBy is stable: keeps the sort within each group
+        }
+        catch (Exception ex) { Log.Write("stack " + folder + ": " + ex.Message); return new(); }
+    }
+
     /// <summary>How many visible things a folder holds.</summary>
     public static int CountItems(string folder)
     {
