@@ -2,8 +2,8 @@
 # Builds BarDock and zips it for release.
 #
 #   Scripts/build.sh          both versions
-#   Scripts/build.sh full     the self-contained one (includes .NET, ~75 MB)
-#   Scripts/build.sh small    the one that needs the .NET 10 Desktop Runtime (~7 MB)
+#   Scripts/build.sh full     the self-contained one (includes .NET, ~75 MB zipped)
+#   Scripts/build.sh small    the one that needs the .NET 10 Desktop Runtime (~8 MB zipped)
 #
 # The zips land in dist/ as BarDock-<version>.zip and BarDock-<version>-small.zip, each holding
 # BarDock/BarDock.exe and BarDock/README.md, plus BarDock-<version>-SHA256SUMS.txt for the updater.
@@ -39,9 +39,10 @@ if [[ "$which" == all || "$which" == small ]]; then
   dotnet publish -c Release -r win-x64 -p:SelfContained=false \
     -p:PublishSingleFile=true -p:DebugType=none -o out/small
   zip_it out/small "BarDock-$version-small.zip"
+  Scripts/installer.sh out/small "$version"
 fi
 
 # Checksums for this version's zips. Upload this file with every release: BarDock's updater checks the
 # download against it and refuses an update without it.
-( cd dist && sha256sum $(ls "BarDock-$version.zip" "BarDock-$version-small.zip" 2>/dev/null) > "BarDock-$version-SHA256SUMS.txt" )
+( cd dist && sha256sum $(ls "BarDock-$version.zip" "BarDock-$version-small.zip" "BarDock-$version-setup.exe" 2>/dev/null) > "BarDock-$version-SHA256SUMS.txt" )
 echo "dist/BarDock-$version-SHA256SUMS.txt"
