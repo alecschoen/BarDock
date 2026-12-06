@@ -19,13 +19,20 @@ internal sealed record Feature(
 /// </summary>
 internal static class Features
 {
-    private static readonly Version V011 = new(0, 11), V012 = new(0, 12);
+    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13);
 
     private static App A => App.Current_;
     private static Hub? H => A.HubRef;
 
+    private static readonly string[] NewModules = { "airplane", "dnd", "media", "battery" };
+
     public static readonly Feature[] All =
     {
+        new("Glass style", "Graphite glass (frosted white in light mode) with fine edges and rounder cards; off is the classic look", V013, V013,
+            s => s.GlassLook, (s, on) => s.Look = on ? "glass" : "classic", () => A.ApplyLiveSoon()),
+        new("More in the Control Center", "Airplane mode, Do not disturb, what’s playing and the battery, in modules you can reorder or switch off in Settings", V013, V013,
+            s => !NewModules.Any(s.ControlCenterHidden.Contains),
+            (s, on) => { s.ControlCenterHidden.RemoveAll(NewModules.Contains); if (!on) s.ControlCenterHidden.AddRange(NewModules); }, () => { }),
         new("Follow Windows’ light and dark", "The bar, dock and menus switch with Windows", new(0, 10), V012,
             s => s.AutoTheme, (s, on) => s.Theme = on ? "auto" : s.Dark ? "dark" : "light", () => { }),
         new("Control Center", "Wi-Fi, Bluetooth, dark mode, night light, brightness and sound in one card; the bar’s Wi-Fi and volume icons open it", V011, V012,

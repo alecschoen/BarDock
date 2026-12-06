@@ -30,13 +30,16 @@ internal sealed partial class SettingsWindow
         if (_s.Weather)
             Add(Indented(WeatherCard.PlaceEditor(_s, _t, () => { _s.Save(); _hub.ApplyExtras("weather"); })));
 
-        Add(Toggle("Control Center", "Wi-Fi, Bluetooth, dark mode, night light, brightness and sound in one card", _s.ControlCenter, on =>
+        Add(Toggle("Control Center", "Wi-Fi, Bluetooth, Do not disturb, brightness, sound, what’s playing and more in one card", _s.ControlCenter, on =>
         {
             _s.ControlCenter = on;
             _hub.ApplyExtras();
         }));
         if (_s.ControlCenter)
-            Add(Toggle("Wi-Fi and Bluetooth lists", "An arrow on those tiles shows the networks and devices around, to connect or pair right there", _s.ControlCenterLists, on => _s.ControlCenterLists = on));
+        {
+            Add(Toggle("Wi-Fi and Bluetooth lists", "Click Wi-Fi’s or Bluetooth’s name to see the networks and devices around, to connect or pair right there", _s.ControlCenterLists, on => _s.ControlCenterLists = on));
+            Add(Indented(ControlCenterEditor()));
+        }
         Add(Toggle("System info", "CPU, memory and network speed in the bar; click for the busiest apps", _s.SystemMonitor, on =>
         {
             _s.SystemMonitor = on;

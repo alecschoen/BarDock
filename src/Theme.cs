@@ -6,10 +6,19 @@ using System.Windows.Shapes;
 
 namespace BarDock;
 
-/// <summary>Colours and icons, matching mockup D4.</summary>
+/// <summary>
+/// Colours and icons. Two looks, each light or dark: Glass (graphite or frosted white, a fine edge and rounder
+/// cards) and Classic (the look before 0.13, matching mockup D4).
+/// </summary>
 internal sealed class Theme
 {
     public Color Fg, Sub, Line, PillBg, BarBg, DockBg, Accent, Dim, Tooltip;
+    /// <summary>The fine line around the pills, the island, the dock and cards (separators use <see cref="Line"/>).</summary>
+    public Color Edge;
+    /// <summary>Menus and cards.</summary>
+    public Color CardBg;
+    public double CardRadius = 12;
+    public bool Glass;
 
     public Theme(Settings s)
     {
@@ -27,6 +36,7 @@ internal sealed class Theme
             DockBg = Color.FromArgb((byte)(blur ? 130 : 220), 40, 40, 52);
             Dim = Color.FromArgb(90, 255, 255, 255);
             Tooltip = Color.FromArgb(235, 30, 30, 40);
+            CardBg = Color.FromArgb((byte)(blur ? 205 : 245), 32, 32, 42);
         }
         else
         {
@@ -38,6 +48,34 @@ internal sealed class Theme
             DockBg = Color.FromArgb((byte)(blur ? 120 : 220), 255, 255, 255);
             Dim = Color.FromArgb(77, 0, 0, 0);
             Tooltip = Color.FromArgb(240, 248, 248, 252);
+            CardBg = Color.FromArgb((byte)(blur ? 220 : 248), 250, 250, 253);
+        }
+        Edge = Line;
+        Glass = s.GlassLook;
+        if (!Glass) return;
+
+        // Glass: one neutral tone for every surface, a little more see-through on the dock, and a softer edge.
+        CardRadius = 16;
+        if (dark)
+        {
+            Fg = Color.FromRgb(0xF2, 0xF2, 0xF4);
+            Edge = Color.FromArgb(28, 255, 255, 255);
+            PillBg = Color.FromArgb((byte)(blur ? 200 : 240), 36, 36, 42);
+            BarBg = Color.FromArgb((byte)(blur ? 215 : 242), 36, 36, 42);
+            DockBg = Color.FromArgb((byte)(blur ? 185 : 235), 36, 36, 42);
+            CardBg = Color.FromArgb((byte)(blur ? 205 : 245), 36, 36, 42);
+            Tooltip = Color.FromArgb(240, 36, 36, 42);
+        }
+        else
+        {
+            Fg = Color.FromRgb(0x1C, 0x1C, 0x22);
+            Edge = Color.FromArgb(22, 0, 0, 0);
+            // A little less see-through than the dark glass: dark text has to stay readable over bright wallpapers.
+            PillBg = Color.FromArgb((byte)(blur ? 205 : 240), 246, 246, 248);
+            BarBg = Color.FromArgb((byte)(blur ? 228 : 245), 246, 246, 248);
+            DockBg = Color.FromArgb((byte)(blur ? 180 : 235), 246, 246, 248);
+            CardBg = Color.FromArgb((byte)(blur ? 225 : 248), 248, 248, 250);
+            Tooltip = Color.FromArgb(242, 248, 248, 250);
         }
     }
 

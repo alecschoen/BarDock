@@ -174,7 +174,7 @@ internal sealed class Dock : Window
         RenderOptions.SetBitmapScalingMode(_root, BitmapScalingMode.HighQuality);
 
         _panel.Background = Theme.Brush(_t.DockBg);
-        _panel.BorderBrush = Theme.Brush(_t.Line);
+        _panel.BorderBrush = Theme.Brush(_t.Edge);
         _panel.BorderThickness = new Thickness(1);
         _panel.CornerRadius = new CornerRadius(Math.Round(S * 0.42));
         _root.Children.Add(_panel);
@@ -182,7 +182,7 @@ internal sealed class Dock : Window
         _labelText = Ui.Text("", _fg, 12.5, FontWeights.SemiBold);
         _label.Child = _labelText;
         _label.Background = Theme.Brush(_t.Tooltip);
-        _label.BorderBrush = Theme.Brush(_t.Line);
+        _label.BorderBrush = Theme.Brush(_t.Edge);
         _label.BorderThickness = new Thickness(1);
         _label.CornerRadius = new CornerRadius(7);
         _label.Padding = new Thickness(10, 4, 10, 5);
@@ -1205,7 +1205,7 @@ internal sealed class Dock : Window
         var tb = Ui.Text(text, _fg, 12, FontWeights.SemiBold);
         f.Label.Child = tb;
         f.Label.Background = Theme.Brush(_t.Tooltip);
-        f.Label.BorderBrush = Theme.Brush(_t.Line);
+        f.Label.BorderBrush = Theme.Brush(_t.Edge);
         f.Label.BorderThickness = new Thickness(1);
         f.Label.CornerRadius = new CornerRadius(8);
         f.Label.Padding = new Thickness(9, 3, 9, 4);

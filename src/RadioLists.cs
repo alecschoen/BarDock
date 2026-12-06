@@ -163,10 +163,19 @@ internal static class BtDevices
         var found = new List<Device>();
         try
         {
-            var audio = await BtAudio.ContainersAsync();
+            // Which devices can be connected from here comes from Windows' audio endpoints. On some PCs asking a
+            // disconnected device's endpoint never returns, so it gets a few seconds; without it the devices are
+            // still listed (the ones it knew from an earlier look keep their Connect button).
+            var audioTask = BtAudio.ContainersAsync();
+            var lists = new List<DeviceInformationCollection>();
             foreach (var proto in new[] { ClassicProto, LeProto })
             {
-                var all = await DeviceInformation.FindAllAsync(Aqs(proto, true), Props, DeviceInformationKind.AssociationEndpoint);
+                var all = await Within(DeviceInformation.FindAllAsync(Aqs(proto, true), Props, DeviceInformationKind.AssociationEndpoint).AsTask(),
+                    TimeSpan.FromSeconds(8), "bluetooth paired " + (proto == ClassicProto ? "classic" : "low energy"));
+                if (all != null) lists.Add(all);
+            }
+            var audio = await Within(audioTask, TimeSpan.FromSeconds(4), "bluetooth audio lookup") ?? BtAudio.LastKnown;
+            foreach (var all in lists)
                 foreach (var d in all)
                 {
                     if (string.IsNullOrWhiteSpace(d.Name)) continue;
@@ -174,7 +183,6 @@ internal static class BtDevices
                     bool conn = Get<bool?>(d, IsConnected) == true;
                     found.Add(new Device(d.Id, d.Name, conn, null, KindOf(d), cid, cid != Guid.Empty && audio.Contains(cid)));
                 }
-            }
             // A device that speaks both kinds of Bluetooth shows up twice: keep one, connected if either is.
             var list = found.GroupBy(d => d.Container == Guid.Empty ? (object)d.Id : d.Container)
                 .Select(g => g.OrderByDescending(d => d.Connected).First() with { Connected = g.Any(d => d.Connected), CanSwitch = g.Any(d => d.CanSwitch) })
@@ -188,6 +196,14 @@ internal static class BtDevices
             SystemControls.LogOnce("bluetooth list", ex);
             return found;
         }
+    }
+
+    /// <summary>The task's result, or null when it takes longer than <paramref name="limit"/> (logged once).</summary>
+    private static async Task<T?> Within<T>(Task<T> task, TimeSpan limit, string what) where T : class
+    {
+        if (await Task.WhenAny(task, Task.Delay(limit)) == task) return await task;
+        SystemControls.LogOnce(what, new TimeoutException($"no answer after {limit.TotalSeconds:0} s"));
+        return null;
     }
 
     private static T? Get<T>(DeviceInformation d, string key) =>
@@ -207,7 +223,9 @@ internal static class BtDevices
     {
         try
         {
-            var parts = await DeviceInformation.FindAllAsync($"System.Devices.ContainerId:=\"{{{container}}}\"", new[] { BatteryKey }, DeviceInformationKind.Device);
+            var parts = await Within(DeviceInformation.FindAllAsync($"System.Devices.ContainerId:=\"{{{container}}}\"", new[] { BatteryKey }, DeviceInformationKind.Device).AsTask(),
+                TimeSpan.FromSeconds(3), "bluetooth battery lookup");
+            if (parts == null) return null;
             foreach (var p in parts)
                 if (p.Properties.TryGetValue(BatteryKey, out var v) && v is byte b && b <= 100) return b;
         }
@@ -299,10 +317,15 @@ internal static class BtDevices
         }
     }
 
-    public static async Task<bool> SetConnectedAsync(Device d, bool connect)
+    /// <summary>True when Windows took the request, false when it refused, null when it hasn't answered in 12 s
+    /// (the device may well have switched anyway: read the list again to see).</summary>
+    public static async Task<bool?> SetConnectedAsync(Device d, bool connect)
     {
         if (WifiNetworks.Fake) { await Task.Delay(1000); return true; }
-        return await BtAudio.SetConnectedAsync(d.Container, connect);
+        var task = BtAudio.SetConnectedAsync(d.Container, connect);
+        if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(12))) == task) return await task;
+        SystemControls.LogOnce("bluetooth " + (connect ? "connect" : "disconnect"), new TimeoutException("no answer after 12 s"));
+        return null;
     }
 
     private static List<Device> FakePaired() => new()
@@ -439,12 +462,28 @@ internal static class BtAudio
         return done.Task;
     }
 
-    /// <summary>The devices that can be connected and disconnected from here.</summary>
-    public static Task<HashSet<Guid>> ContainersAsync() => OnSta(() =>
+    private static Task<HashSet<Guid>>? _looking;
+
+    /// <summary>What the last finished look found (empty before one has finished).</summary>
+    public static HashSet<Guid> LastKnown { get; private set; } = new();
+
+    /// <summary>
+    /// The devices that can be connected and disconnected from here. While a look is still under way (one that
+    /// hangs, say), callers share it instead of starting another thread that would hang too.
+    /// </summary>
+    public static Task<HashSet<Guid>> ContainersAsync()
     {
-        var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
-        return Filters(en).Keys.ToHashSet();
-    }, new HashSet<Guid>());
+        if (_looking is { IsCompleted: false } running) return running;
+        var t = OnSta(() =>
+        {
+            var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
+            var found = Filters(en).Keys.ToHashSet();
+            LastKnown = found;
+            return found;
+        }, new HashSet<Guid>());
+        _looking = t;
+        return t;
+    }
 
     public static Task<bool> SetConnectedAsync(Guid container, bool connect) => OnSta(() =>
     {
@@ -459,7 +498,9 @@ internal static class BtAudio
             var prop = new KSPROPERTY { Set = KsPropSetBtAudio, Id = connect ? ReconnectId : DisconnectId, Flags = KsPropertyTypeGet };
             int hr = ks.KsProperty(ref prop, (uint)Marshal.SizeOf<KSPROPERTY>(), IntPtr.Zero, 0, out _);
             Log.Write($"bluetooth audio {(connect ? "connect" : "disconnect")}: 0x{hr:X8}");
-            if (hr == 0) any = true;
+            // One channel answering is enough: asking a speaker's other channel (its hands-free one) after
+            // that can block for good, and the device is already connected by then.
+            if (hr == 0) { any = true; break; }
         }
         return any;
     }, false);

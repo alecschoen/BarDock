@@ -63,6 +63,13 @@ internal static class SystemStatus
         return (s.BatteryLifePercent, s.ACLineStatus == 1);
     }
 
+    /// <summary>How long the battery should last at the current rate, or null when plugged in or Windows can't tell yet.</summary>
+    public static TimeSpan? BatteryLeft()
+    {
+        if (!Native.GetSystemPowerStatus(out var s) || s.ACLineStatus == 1 || s.BatteryLifeTime < 0) return null;
+        return TimeSpan.FromSeconds(s.BatteryLifeTime);
+    }
+
     public enum Net { None, Wifi, Wired }
 
     public static Net Network()

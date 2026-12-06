@@ -56,7 +56,7 @@ internal sealed class WindowPreview : Window
         _t = t;
         _fg = Theme.Brush(t.Fg); _sub = Theme.Brush(t.Sub); _accent = Theme.Brush(t.Accent);
         bool dark = t.Fg.R > 128;
-        _tint = dark ? Color.FromArgb((byte)(blur ? 205 : 245), 30, 30, 38) : Color.FromArgb((byte)(blur ? 220 : 248), 248, 248, 252);
+        _tint = t.Glass ? t.CardBg : dark ? Color.FromArgb((byte)(blur ? 205 : 245), 30, 30, 38) : Color.FromArgb((byte)(blur ? 220 : 248), 248, 248, 252);
 
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -190,7 +190,7 @@ internal sealed class WindowPreview : Window
         _canvas.Children.Add(new Border
         {
             Width = cw, Height = ch, CornerRadius = new CornerRadius(Radius),
-            BorderBrush = Theme.Brush(_t.Line), BorderThickness = new Thickness(1), IsHitTestVisible = false,
+            BorderBrush = Theme.Brush(_t.Edge), BorderThickness = new Thickness(1), IsHitTestVisible = false,
         });
 
         var name = Ui.Text(appName, _fg, 12, FontWeights.SemiBold);

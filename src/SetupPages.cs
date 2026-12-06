@@ -74,6 +74,8 @@ internal sealed partial class SettingsWindow
                 break;
             case 1:
                 Add(Row("Theme", null, Segments(new[] { ("auto", "Automatic"), ("dark", "Dark"), ("light", "Light") }, _s.AutoTheme ? "auto" : _s.Dark ? "dark" : "light", k => _s.Theme = k)));
+                Add(Row("Style", null,
+                    Segments(new[] { ("glass", "Glass"), ("classic", "Classic") }, _s.GlassLook ? "glass" : "classic", k => _s.Look = k)));
                 Add(Row("Accent colour", null, Segments(new[] { ("custom", "Your pick"), ("windows", "Windows"), ("wallpaper", "Wallpaper") }, _s.AccentSource, k => _s.AccentSource = k)));
                 if (_s.AccentSource is not ("windows" or "wallpaper")) Add(Row("", null, Swatches()));
                 Add(Toggle("Glass blur", "Blurs what is behind the bar, the dock and menus", _s.Blur, on => _s.Blur = on));

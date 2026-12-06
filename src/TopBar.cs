@@ -248,7 +248,7 @@ internal sealed partial class TopBar : Window
         _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); if (CalendarOpen) return; if (_expanded != _hovering) { _expanded = _hovering; UpdateIsland(); } };
         _root.Children.Add(_island);
         _root.Children.Add(_islandEdge);
-        _outline.Stroke = Theme.Brush(_t.Line);
+        _outline.Stroke = Theme.Brush(_t.Edge);
         _root.Children.Add(_outline);
 
         var placeholder = Theme.Brush(Color.FromRgb(0xBE, 0x18, 0x5D));
@@ -1047,7 +1047,7 @@ internal sealed partial class TopBar : Window
         int lwPx = Px(Lerp(lwFloat, Math.Max(lwFloat, ix), a));
         int rwPx = Px(Lerp(rwFloat, Math.Max(rwFloat, W - (ix + iw)), a));
         var segBg = Theme.Brush(Theme.WithAlpha(_t.PillBg, 1 - a));
-        var segLine = Theme.Brush(Theme.WithAlpha(_t.Line, 1 - a));
+        var segLine = Theme.Brush(Theme.WithAlpha(_t.Edge, 1 - a));
         foreach (var (seg, xPx, wSegPx) in new[] { (_left, lLeftPx, lwPx), (_right, rRightPx - rwPx, rwPx) })
         {
             Canvas.SetLeft(seg, D(xPx)); Canvas.SetTop(seg, D(topPx));
@@ -1080,7 +1080,7 @@ internal sealed partial class TopBar : Window
         Canvas.SetLeft(_islandEdge, ix); Canvas.SetTop(_islandEdge, D(topPx));
         _islandEdge.Width = iw; _islandEdge.Height = ih;
         _islandEdge.CornerRadius = _island.CornerRadius;
-        _islandEdge.BorderBrush = Theme.Brush(Theme.WithAlpha(_t.Line, 1 - a));
+        _islandEdge.BorderBrush = Theme.Brush(Theme.WithAlpha(_t.Edge, 1 - a));
         _islandEdge.Visibility = a > 0.995 ? Visibility.Collapsed : Visibility.Visible;
         // Floating: the island has the pills' glass. Attached: that fades out and the bar's colour takes over,
         // from the bar above and from one shape for the part below it.

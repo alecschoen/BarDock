@@ -237,6 +237,8 @@ internal sealed partial class SettingsWindow : Window
             case "look":
                 Add(Row("Theme", _s.AutoTheme ? "Follows Windows: " + (_s.Dark ? "dark" : "light") + " right now" : null,
                     Segments(new[] { ("auto", "Automatic"), ("dark", "Dark"), ("light", "Light") }, _s.AutoTheme ? "auto" : _s.Dark ? "dark" : "light", k => _s.Theme = k)));
+                Add(Row("Style", _s.GlassLook ? "Graphite or frosted glass with fine edges and rounder cards" : "BarDock’s look before 0.13",
+                    Segments(new[] { ("glass", "Glass"), ("classic", "Classic") }, _s.GlassLook ? "glass" : "classic", k => _s.Look = k)));
                 Add(Row("Accent colour", _s.AccentSource switch
                 {
                     "windows" => "The accent colour set in Windows",
@@ -705,6 +707,14 @@ internal sealed partial class SettingsWindow : Window
         var barBg = Theme.Brush(light ? Color.FromArgb((byte)(_s.Blur ? 225 : 255), 240, 240, 246) : Color.FromArgb((byte)(_s.Blur ? 210 : 255), 26, 26, 34));
         var dockBg = Theme.Brush(light ? Color.FromArgb((byte)(_s.Blur ? 130 : 255), 255, 255, 255) : Color.FromArgb((byte)(_s.Blur ? 140 : 255), 40, 40, 52));
         var line = Theme.Brush(light ? Color.FromArgb(31, 0, 0, 0) : Color.FromArgb(36, 255, 255, 255));
+        if (_s.GlassLook)
+        {
+            var glass = light ? Color.FromRgb(246, 246, 248) : Color.FromRgb(36, 36, 42);
+            fg = Theme.Brush(light ? Color.FromRgb(0x1C, 0x1C, 0x22) : Color.FromRgb(0xF2, 0xF2, 0xF4));
+            barBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? 225 : 255), glass.R, glass.G, glass.B));
+            dockBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? 185 : 255), glass.R, glass.G, glass.B));
+            line = Theme.Brush(light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255));
+        }
 
         var g = new Grid();
 

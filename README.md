@@ -153,7 +153,8 @@ and their switches; it's under General in Settings too.
 - Recycle Bin whose icon shows whether it's empty, and that can empty it
 - Three ways to hide the dock: when covered, always, or never
 - Dark, light, or automatic (following Windows' mode), six accent colours,
-  optional blur
+  optional blur; a Glass style (graphite, or frosted white in light mode, with
+  fine edges and rounder cards) or the Classic look from before 0.13
 - Start with Windows
 - Updates itself from GitHub releases, after asking (you can turn this off)
 - A settings window with a live preview, plus a plain JSON settings file
@@ -164,8 +165,10 @@ and costing nothing while off:
 
 - Top bar: search for apps, files, settings and sums; a calendar from the
   clock (with events from calendar links you add); weather; a Control Center
-  card (Wi-Fi, Bluetooth, dark mode, night light, brightness, sound output),
-  with lists of Wi-Fi networks and Bluetooth devices to join or pair; BarDock's
+  card of modules you can reorder or switch off (Wi-Fi, Bluetooth, Airplane
+  mode, Do not disturb, dark mode, night light, brightness, sound and its
+  output, what's playing, the battery), with lists of Wi-Fi networks and
+  Bluetooth devices to join or pair; BarDock's
   own Start menu, and a launcher on the Windows key;
   CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
   Klipper, OctoPrint); File Explorer buttons; window tabs; an app menu; a
@@ -295,6 +298,7 @@ choose **Restart BarDock** from the bar's menu.
 | `use24Hour` | `true` / `false` |
 | `showWindowTitle` | also show the window title next to the app name |
 | `blur` | blur behind the bar and dock (`false` makes them plain and more opaque) |
+| `look` | `glass` (graphite, or frosted white in light mode) or `classic` (the look before 0.13) |
 | `hideTaskbar` | `false` keeps the Windows taskbar |
 | `showDock` | `false` turns the dock off |
 | `dockHide` | `dodge` (hide when covered), `always` (only at the bottom edge), `never` |
@@ -315,7 +319,7 @@ choose **Restart BarDock** from the bar's menu.
 | `lastVersion` | the version that ran last (`0.12`); BarDock keeps it to know when it was updated |
 
 The extras have their own keys (`weather`, `calendar`, `search`,
-`controlCenterLists`, `startButton`, `barHideMode`, `barScreens`,
+`controlCenterLists`, `controlCenterOrder`, `controlCenterHidden`, `startButton`, `barHideMode`, `barScreens`,
 `cornerTopLeft`…); the settings window and the setup window set
 them all. Extras that need nothing set up start on in a new install; the
 ones that need a place, a printer or a habit change (weather, system info,
@@ -372,6 +376,9 @@ src/
   CalendarCard.cs, CalendarFeed.cs       the calendar and calendar links
   Weather.cs, WeatherCard.cs             Open-Meteo forecast and its card
   ControlCenter.cs, SystemControls.cs    Control Center and what it switches
+  ControlCenterModules.cs   its modules, their order and which are shown
+  SettingsControlCenter.cs  the module list in Settings
+  QuickToggles.cs           Airplane mode and Do not disturb
   ControlCenterLists.cs, RadioLists.cs   its Wi-Fi and Bluetooth lists
   StartMenu.cs              BarDock's Start menu and the Windows-key launcher
   SysMonitor.cs             CPU, memory and network speed

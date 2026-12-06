@@ -85,7 +85,7 @@ public sealed class App : Application
     private bool _trayWanted, _signalsWanted, _taskbarHidden;
     private readonly DispatcherTimer _applySoon = new() { Interval = TimeSpan.FromMilliseconds(300) };
 
-    private static string LookKey(Settings s, Theme t) => string.Join("|", s.Dark, t.Accent, s.Blur, s.DockIconSize, s.ShowWindowTitle);
+    private static string LookKey(Settings s, Theme t) => string.Join("|", s.Dark, t.Accent, s.Blur, s.Look, s.DockIconSize, s.ShowWindowTitle);
     private static bool SignalsWanted(Settings s) => s.ShowDock && (s.DockBadges || s.DockProgress || s.DockBounce || s.DockAttentionDot);
 
     /// <summary>Apply the settings in a moment (a few quick changes in a row are applied once).</summary>

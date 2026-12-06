@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.13
+
+**Glass style**
+
+- **A new look, on by default:** graphite glass in dark mode and frosted
+  white in light mode, with a fine edge around the bar, the dock and every
+  card, and rounder cards. **Classic** brings back the look from before;
+  choose in Settings → Appearance → Style, on the setup's look page, or in
+  What's new.
+
+**Control Center**
+
+- **Rebuilt as modules:** Wi-Fi, Bluetooth and Airplane mode share a block
+  of rows (click the round switch to switch, the name to see the list); Do
+  not disturb, Dark mode and Night light are tiles beside them; then the
+  display's brightness, sound with its output, what's playing (with play,
+  pause and next), the battery with the time left, and a way into Settings.
+  Half-width modules pair up side by side.
+- **New: Airplane mode and Do not disturb**, switched the same way Windows'
+  own quick settings do it. Where a PC can't, the tile opens Settings.
+- **Pick your modules:** Settings → Top bar → Control Center lists every
+  module. Drag to change the order, switch off what you don't use, and go
+  back to the default layout with one button.
+
+**Fixes**
+
+- **Bluetooth's "My devices" no longer stays on "…".** On some PCs reading
+  a disconnected audio device never finished, and the list waited for it.
+  Each step now has a time limit, the list shows what it found, and the page
+  opens with the last list it read.
+- **Connecting a Bluetooth speaker or headset** no longer hangs after it has
+  connected: BarDock stopped asking the device's other channels once one
+  answered, and shows it connected right away.
+
 ## 0.12
 
 **A fuller first run**

@@ -45,7 +45,7 @@ internal sealed class GlassMenu : Window
     public static GlassMenu? Current { get; private set; }
 
     private const double Margin_ = 24;   // room around the card for its shadow
-    private const double Radius = 12;
+    private double Radius => _t.CardRadius;
 
     private readonly Theme _t;
     private readonly bool _blur;
@@ -108,12 +108,12 @@ internal sealed class GlassMenu : Window
         Title = "BarDock menu";
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
 
-        var bg = dark ? Color.FromArgb((byte)(blur ? 205 : 245), 32, 32, 42) : Color.FromArgb((byte)(blur ? 220 : 248), 250, 250, 253);
+        var bg = t.CardBg;
         _card.Width = width;
         _card.Padding = new Thickness(5);
         _card.CornerRadius = new CornerRadius(Radius);
         _card.Background = Theme.Brush(bg);
-        _card.BorderBrush = Theme.Brush(t.Line);
+        _card.BorderBrush = Theme.Brush(t.Edge);
         _card.BorderThickness = new Thickness(1);
         _card.Child = _list;
 

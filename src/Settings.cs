@@ -40,6 +40,8 @@ internal sealed class Settings
     public bool Use24Hour { get; set; } = true;
     public bool ShowWindowTitle { get; set; } = false;
     public bool Blur { get; set; } = true;
+    /// <summary>glass (graphite or frosted white, fine edges, rounder cards) | classic (the look before 0.13)</summary>
+    public string Look { get; set; } = "glass";
     public bool HideTaskbar { get; set; } = true;
     public bool ShowDock { get; set; } = true;
     public string DockHide { get; set; } = "dodge";        // dodge | always | never
@@ -105,6 +107,10 @@ internal sealed class Settings
     public bool ControlCenter { get; set; } = true;
     /// <summary>An arrow on the Control Center's Wi-Fi and Bluetooth tiles opens the networks or devices around.</summary>
     public bool ControlCenterLists { get; set; } = true;
+    /// <summary>The Control Center's modules in the order chosen (ids from ControlCenterModules); null is the default order.</summary>
+    public List<string>? ControlCenterOrder { get; set; }
+    /// <summary>The Control Center's modules switched off.</summary>
+    public List<string> ControlCenterHidden { get; set; } = new();
     /// <summary>CPU, memory and network speed in the bar.</summary>
     public bool SystemMonitor { get; set; } = false;
     /// <summary>A running 3D print shows in the clock island.</summary>
@@ -169,6 +175,7 @@ internal sealed class Settings
         _ => true,
     };
 
+    [JsonIgnore] public bool GlassLook => !string.Equals(Look, "classic", StringComparison.OrdinalIgnoreCase);
     [JsonIgnore] public bool AutoTheme => string.Equals(Theme, "auto", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

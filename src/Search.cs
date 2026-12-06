@@ -138,11 +138,11 @@ internal sealed class SearchWindow : Window
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
 
         // Same glass as the menus.
-        var bg = dark ? Color.FromArgb((byte)(_blur ? 205 : 245), 32, 32, 42) : Color.FromArgb((byte)(_blur ? 220 : 248), 250, 250, 253);
+        var bg = _t.CardBg;
         _card.Width = CardWidth;
         _card.CornerRadius = new CornerRadius(Radius);
         _card.Background = Theme.Brush(bg);
-        _card.BorderBrush = Theme.Brush(_t.Line);
+        _card.BorderBrush = Theme.Brush(_t.Edge);
         _card.BorderThickness = new Thickness(1);
         _card.Margin = new Thickness(Margin_);
 

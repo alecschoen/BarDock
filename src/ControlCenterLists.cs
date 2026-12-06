@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using M = BarDock.ControlCenterModules;
 
 namespace BarDock;
 
@@ -38,6 +39,8 @@ internal sealed partial class ControlCenter
     // Bluetooth page state.
     private List<BtDevices.Device> _paired = new();
     private bool _pairedRead, _btBusy;
+    // The last list read, so the page opens showing it (then reads again) instead of "…".
+    private static List<BtDevices.Device>? _lastPaired;
     private BtDevices.Nearby? _nearby;
     private readonly HashSet<string> _working = new();
 
@@ -81,6 +84,7 @@ internal sealed partial class ControlCenter
         }
         else
         {
+            if (_lastPaired != null && !_pairedRead) { _paired = _lastPaired; _pairedRead = true; }
             StartNearby();
             RenderBluetooth();
             _pageTimer.Tick += (_, _) => ReadPaired();
@@ -462,7 +466,7 @@ internal sealed partial class ControlCenter
         {
             var list = await BtDevices.PairedAsync();
             if (_pageKind != PageKind.Bluetooth) return;
-            _paired = list;
+            _paired = _lastPaired = list;
             _pairedRead = true;
             RenderBluetooth();
         }
@@ -504,7 +508,7 @@ internal sealed partial class ControlCenter
             BtDevices.Kind.Audio => HeadphonesIcon,
             BtDevices.Kind.Input => KeyboardIcon,
             BtDevices.Kind.Phone => PhoneIcon,
-            _ => BluetoothIcon,
+            _ => M.BluetoothIcon,
         };
         bool lit = d.Connected && !nearby;
         var glyph = Icons.Line(icon, 17, lit ? Brushes.White : _fg, 1.8);
@@ -554,12 +558,18 @@ internal sealed partial class ControlCenter
     {
         _working.Add(d.Id);
         RenderBluetooth();
-        bool ok = await BtDevices.SetConnectedAsync(d, !d.Connected);
+        bool? ok = await BtDevices.SetConnectedAsync(d, !d.Connected);
         _working.Remove(d.Id);
         if (_pageKind != PageKind.Bluetooth) return;
-        if (ok && WifiNetworks.Fake)
-            _paired = _paired.Select(p => p.Id == d.Id ? p with { Connected = !d.Connected, Battery = !d.Connected ? 70 : null } : p).ToList();
-        if (!ok) { Close(); SystemControls.OpenUri("ms-settings:bluetooth"); return; }
+        if (ok == false) { Close(); SystemControls.OpenUri("ms-settings:bluetooth"); return; }
+        // Windows took it: show it switched now, as Windows' own list is slow to say so. The read below corrects
+        // it if the device didn't follow (and after no answer at all, that read is what tells).
+        if (ok == true)
+        {
+            _paired = _paired.Select(p => p.Id == d.Id ? p with { Connected = !d.Connected, Battery = !d.Connected && WifiNetworks.Fake ? 70 : null } : p)
+                .OrderByDescending(p => p.Connected).ThenBy(p => p.Name).ToList();
+            _lastPaired = _paired;
+        }
         RenderBluetooth();
         // A headset takes a few seconds to say it's connected.
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
