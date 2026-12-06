@@ -18,6 +18,8 @@
   display's brightness, sound with its output, what's playing (with play,
   pause and next), the battery with the time left, and a way into Settings.
   Half-width modules pair up side by side.
+- **Bluetooth shows what's connected:** its row names the connected device
+  (headphones and speakers first, "+1" when there are more) instead of "On".
 - **New: Airplane mode and Do not disturb**, switched the same way Windows'
   own quick settings do it. Where a PC can't, the tile opens Settings.
 - **Pick your modules:** Settings → Top bar → Control Center lists every

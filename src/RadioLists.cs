@@ -198,6 +198,35 @@ internal static class BtDevices
         }
     }
 
+    /// <summary>
+    /// The names of the paired devices connected now, sound devices first (for the Control Center's Bluetooth row):
+    /// empty when none is, null when Windows didn't answer in time. Lighter than <see cref="PairedAsync"/>: no audio
+    /// or battery lookups.
+    /// </summary>
+    public static async Task<List<string>?> ConnectedNamesAsync()
+    {
+        if (WifiNetworks.Fake) return FakePaired().Where(d => d.Connected).OrderByDescending(d => d.Kind == Kind.Audio).Select(d => d.Name).ToList();
+        try
+        {
+            var found = new List<(string Name, bool Audio)>();
+            foreach (var proto in new[] { ClassicProto, LeProto })
+            {
+                var all = await Within(DeviceInformation.FindAllAsync(
+                        Aqs(proto, true) + $" AND {IsConnected}:=System.StructuredQueryType.Boolean#True", Props, DeviceInformationKind.AssociationEndpoint).AsTask(),
+                    TimeSpan.FromSeconds(4), "bluetooth connected names");
+                if (all == null) return null;
+                foreach (var d in all)
+                    if (!string.IsNullOrWhiteSpace(d.Name) && Get<bool?>(d, IsConnected) == true) found.Add((d.Name, KindOf(d) == Kind.Audio));
+            }
+            return found.OrderByDescending(f => f.Audio).Select(f => f.Name).Distinct().ToList();
+        }
+        catch (Exception ex)
+        {
+            SystemControls.LogOnce("bluetooth connected names", ex);
+            return null;
+        }
+    }
+
     /// <summary>The task's result, or null when it takes longer than <paramref name="limit"/> (logged once).</summary>
     private static async Task<T?> Within<T>(Task<T> task, TimeSpan limit, string what) where T : class
     {

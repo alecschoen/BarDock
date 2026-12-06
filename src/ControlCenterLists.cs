@@ -468,6 +468,7 @@ internal sealed partial class ControlCenter
             if (_pageKind != PageKind.Bluetooth) return;
             _paired = _lastPaired = list;
             _pairedRead = true;
+            KnowConnected();
             RenderBluetooth();
         }
         finally { _btBusy = false; }
@@ -569,12 +570,21 @@ internal sealed partial class ControlCenter
             _paired = _paired.Select(p => p.Id == d.Id ? p with { Connected = !d.Connected, Battery = !d.Connected && WifiNetworks.Fake ? 70 : null } : p)
                 .OrderByDescending(p => p.Connected).ThenBy(p => p.Name).ToList();
             _lastPaired = _paired;
+            KnowConnected();
         }
         RenderBluetooth();
         // A headset takes a few seconds to say it's connected.
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         t.Tick += (_, _) => { t.Stop(); if (!WifiNetworks.Fake) ReadPaired(); };
         t.Start();
+    }
+
+    /// <summary>What the list knows is connected goes to the Bluetooth row on the main page too.</summary>
+    private void KnowConnected()
+    {
+        _lastBtNames = _paired.Where(p => p.Connected).OrderByDescending(p => p.Kind == BtDevices.Kind.Audio).Select(p => p.Name).ToList();
+        _btNamesAt = DateTime.Now;
+        ShowBluetooth(_bt.State);
     }
 
     private async void Pair(BtDevices.Device d)

@@ -33,6 +33,8 @@ internal sealed partial class ControlCenter
     // What the card knew when it last closed, so it opens showing that instead of dots.
     private static SwitchState _lastWifi, _lastBt, _lastAir, _lastDnd;
     private static string? _lastSsid;
+    private static List<string> _lastBtNames = new();
+    private static DateTime _btNamesAt = DateTime.MinValue;
     private static bool? _lastDark, _lastNight;
     private static int? _lastBright;
     private static List<AudioOutputs.Device> _lastOutputs = new();
@@ -464,7 +466,7 @@ internal sealed partial class ControlCenter
     private void ShowLast()
     {
         ShowWifi(_lastWifi, _lastSsid);
-        ShowSimple(_bt, _lastBt);
+        ShowBluetooth(_lastBt);
         ShowSimple(_air, _lastAir);
         ShowSimple(_dnd, _lastDnd);
         ShowBool(_dark, _lastDark);
@@ -499,6 +501,9 @@ internal sealed partial class ControlCenter
             // The test aid keeps whatever was last switched.
             SwitchState fakeAir = _lastAir == SwitchState.Unknown ? SwitchState.Off : _lastAir, fakeDnd = _lastDnd == SwitchState.Unknown ? SwitchState.Off : _lastDnd;
             var radios = SystemControls.RadiosAsync();
+            // Which devices are connected, for the Bluetooth row: when the card opens, then every 6 seconds.
+            var names = _shown.Contains("bluetooth") && !_bt.Held && (probe || (DateTime.Now - _btNamesAt).TotalSeconds >= 6)
+                ? BtDevices.ConnectedNamesAsync() : null;
             var rest = Task.Run(() =>
             {
                 string? ssid = SystemControls.WifiName();
@@ -517,7 +522,9 @@ internal sealed partial class ControlCenter
 
             _lastWifi = wifi; _lastBt = bt; _lastSsid = r.Ssid;
             ShowWifi(wifi, r.Ssid);
-            ShowSimple(_bt, bt);
+            if (names != null && await names is { } found && !_closed) { _lastBtNames = found; _btNamesAt = DateTime.Now; }
+            if (_closed) return;
+            ShowBluetooth(bt);
             PaintSwitch(); // an open list's own switch follows too
             if (r.Air != SwitchState.Unknown) { _lastAir = r.Air; ShowSimple(_air, r.Air); }
             if (r.Dnd != SwitchState.Unknown) { _lastDnd = r.Dnd; ShowSimple(_dnd, r.Dnd); }
@@ -557,6 +564,14 @@ internal sealed partial class ControlCenter
         _wifi.Show(s, status);
     }
 
+    /// <summary>Bluetooth's row: the connected device's name when it's on (and how many more), like macOS.</summary>
+    private void ShowBluetooth(SwitchState s)
+    {
+        if (s == SwitchState.On && _lastBtNames.Count > 0)
+            _bt.Show(s, _lastBtNames[0] + (_lastBtNames.Count > 1 ? $" +{_lastBtNames.Count - 1}" : ""));
+        else ShowSimple(_bt, s);
+    }
+
     private static void ShowSimple(Tile tile, SwitchState s)
     {
         tile.Show(s, s switch { SwitchState.Unknown => "…", SwitchState.Unavailable => "Not available", SwitchState.On => "On", _ => "Off" });
@@ -584,6 +599,7 @@ internal sealed partial class ControlCenter
         bool on = tile.State != SwitchState.On;
         tile.Hold(on ? SwitchState.On : SwitchState.Off, on ? (wifi ? "Not connected" : "On") : "Off");
         bool ok = await SystemControls.SetRadioAsync(wifi, on);
+        if (!wifi) _btNamesAt = DateTime.MinValue; // look again for what reconnects
         if (_closed) return;
         tile.Release();
         if (!ok) { Close(); SystemControls.OpenUri(settings); return; }
