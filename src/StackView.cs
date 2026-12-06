@@ -182,7 +182,11 @@ internal sealed class StackView
         sv.ScrollChanged += (_, _) =>
         {
             double vp = sv.ViewportHeight, ext = sv.ExtentHeight;
-            if (ext <= vp + 1) { thumb.Visibility = Visibility.Collapsed; return; }
+            bool scrolls = ext > vp + 1;
+            // While it scrolls, keep the rows (and their folder chevrons) clear of the bar.
+            var room = new Thickness(0, 0, scrolls ? 9 : 0, 0);
+            if (content.Margin != room) content.Margin = room;
+            if (!scrolls) { thumb.Visibility = Visibility.Collapsed; return; }
             thumb.Visibility = Visibility.Visible;
             double h = Math.Max(24, vp * vp / ext);
             thumb.Height = h;

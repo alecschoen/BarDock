@@ -115,6 +115,7 @@ internal sealed class MediaWatcher
     {
         var session = _session;
         if (session == null) return;
+        string step = "properties";
         try
         {
             var p = await session.TryGetMediaPropertiesAsync();
@@ -138,6 +139,7 @@ internal sealed class MediaWatcher
             else if (p?.Thumbnail == null && Title != oldTitle) Cover = null;
             if (p?.Thumbnail != null)
             {
+                step = "cover";
                 using var ras = await p.Thumbnail.OpenReadAsync();
                 using var stream = ras.AsStreamForRead();
                 var ms = new MemoryStream();
@@ -155,7 +157,13 @@ internal sealed class MediaWatcher
                 Cover = bmp;
             }
         }
-        catch (Exception ex) { Log.Write("media props: " + ex.Message); }
+        catch (Exception ex)
+        {
+            // The player closed or moved on to another session while we were reading it: nothing to report.
+            // Its COM object then answers "disconnected" or "server unavailable".
+            bool gone = session != _session || ex.HResult is unchecked((int)0x80010108) or unchecked((int)0x800706BA) or unchecked((int)0x80010012);
+            if (!gone) Log.Write($"media {step}: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}".TrimEnd());
+        }
         Changed?.Invoke();
     }
 

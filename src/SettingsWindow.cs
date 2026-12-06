@@ -248,6 +248,11 @@ internal sealed class SettingsWindow : Window
                 }));
                 Add(Toggle("Window previews on hover", null, _s.DockPreviews, on => _s.DockPreviews = on));
                 Add(Row("Downloads opens as", "Fan: the newest files in a curve. Grid: the whole folder as icons. List: a menu, with subfolders beside it", Segments(ViewOptions, _s.DownloadsView, k => _s.DownloadsView = k)));
+                Add(Row("Downloads icon", "The folder, or its newest file on a little pile", Segments(IconOptions, _s.DownloadsIcon, k =>
+                {
+                    _s.DownloadsIcon = k;
+                    App.Current_.DockWindow?.StacksChanged();
+                })));
                 Add(Row("Downloads order", "Each stack has its own order and view in its right-click menu", Segments(new[] { ("date", "Newest"), ("name", "Name"), ("kind", "Kind") }, _s.DownloadsSort, k => _s.DownloadsSort = k)));
                 Add(AppsRow());
                 Add(StacksRow());
@@ -440,6 +445,7 @@ internal sealed class SettingsWindow : Window
     // ───────────────────────── the dock's stacks ─────────────────────────
 
     private static readonly (string, string)[] ViewOptions = { ("fan", "Fan"), ("grid", "Grid"), ("list", "List") };
+    private static readonly (string, string)[] IconOptions = { ("folder", "Folder"), ("newest", "Newest file") };
 
     private StackPanel StacksRow()
     {
@@ -471,13 +477,22 @@ internal sealed class SettingsWindow : Window
             var view = Segments(ViewOptions, st.View, k => st.View = k);
             view.VerticalAlignment = VerticalAlignment.Center;
             view.Margin = new Thickness(10, 0, 6, 0);
+            var shows = Segments(new[] { ("folder", "Folder"), ("newest", "Newest") }, st.Icon, k =>
+            {
+                st.Icon = k;
+                App.Current_.DockWindow?.StacksChanged();
+            });
+            shows.VerticalAlignment = VerticalAlignment.Center;
+            shows.Margin = new Thickness(10, 0, 0, 0);
             var d = new DockPanel { LastChildFill = true };
             DockPanel.SetDock(icon, System.Windows.Controls.Dock.Left);
             DockPanel.SetDock(remove, System.Windows.Controls.Dock.Right);
             DockPanel.SetDock(view, System.Windows.Controls.Dock.Right);
+            DockPanel.SetDock(shows, System.Windows.Controls.Dock.Right);
             d.Children.Add(icon);
             d.Children.Add(remove);
             d.Children.Add(view);
+            d.Children.Add(shows);
             var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             names.Children.Add(Ui.Text(Launcher.FolderName(st.Path), _fg, 13));
             var where = Ui.Text(st.Path, _sub, 11);

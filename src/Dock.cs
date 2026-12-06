@@ -34,6 +34,8 @@ internal sealed class Dock : Window
         /// <summary>A stack's folder (Downloads, or one the user added).</summary>
         public string? Folder;
         public FolderIcon? FolderIcon;
+        /// <summary>The file a "newest file" stack icon shows (null: it shows the folder).</summary>
+        public string? NewestShown;
         public List<AppWindow> Windows = new();
         public readonly Border Tile = new();
         public readonly Ellipse Dot = new() { Width = 4, Height = 4 };
@@ -178,12 +180,12 @@ internal sealed class Dock : Window
         _root.Drop += OnDrop;
 
         _cursor.Tick += (_, _) => CheckCursor();
-        _binTimer.Tick += (_, _) => CheckBin();
+        _binTimer.Tick += (_, _) => { CheckBin(); CheckNewest(); };
         _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); MaybeShowPreview(); };
         _hub.Changed += OnHubChanged;
         SourceInitialized += OnSourceInitialized;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Reposition));
-        Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _binTimer.Start(); CheckBin(); _slide.Snap(); _loop.Kick(); };
+        Loaded += (_, _) => { OnHubChanged(); _cursor.Start(); _binTimer.Start(); CheckBin(); CheckNewest(); _slide.Snap(); _loop.Kick(); };
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -231,6 +233,9 @@ internal sealed class Dock : Window
         _itemsKey = "";
         OnHubChanged();
     }
+
+    /// <summary>A stack's icon choice changed in the settings window.</summary>
+    public void StacksChanged() => CheckNewest();
 
     /// <summary>A setting changed from the bar's menu.</summary>
     public void SettingsChanged()
@@ -552,6 +557,52 @@ internal sealed class Dock : Window
     private DateTime _viewClosedAt = DateTime.MinValue;
 
     private StackFolder? StackOf(Item it) => _s.Stacks.FirstOrDefault(x => "stack:" + x.Path.ToLowerInvariant() == it.Key);
+    private string IconOf(Item it) => it.Key == "downloads" ? _s.DownloadsIcon : StackOf(it)?.Icon ?? "folder";
+
+    private bool _newestChecking;
+
+    /// <summary>
+    /// Stacks set to show their newest file: look for it (off the UI thread) and swap the icon when it
+    /// changed. Runs with the Recycle Bin check; stacks showing the folder cost nothing.
+    /// </summary>
+    private async void CheckNewest()
+    {
+        if (_newestChecking) return;
+        var stacks = _items.Where(i => i.Kind == Kind.Stack && i.Folder != null).ToList();
+        var want = stacks.Where(i => IconOf(i) == "newest").ToList();
+        foreach (var it in stacks.Except(want)) ShowStackIcon(it, null);
+        if (want.Count == 0) return;
+        _newestChecking = true;
+        List<(Item it, string? path)> found;
+        try
+        {
+            found = await System.Threading.Tasks.Task.Run(() => want.Select(i =>
+                (i, Launcher.RecentFiles(i.Folder!, 1).FirstOrDefault()?.FullName)).ToList());
+        }
+        finally { _newestChecking = false; }
+        foreach (var (it, path) in found) if (_items.Contains(it) && IconOf(it) == "newest") ShowStackIcon(it, path);
+    }
+
+    /// <summary>A stack's icon: its folder, or <paramref name="file"/> on top of a little pile of pages.</summary>
+    private void ShowStackIcon(Item it, string? file)
+    {
+        if (file == it.NewestShown) return;
+        it.NewestShown = file;
+        if (file == null) { it.Tile.Child = it.FolderIcon; return; }
+        var pile = new Grid { Width = 48, Height = 48 };
+        foreach (var (angle, shade) in new[] { (-9.0, 0xC8), (7.0, 0xDD) })
+            pile.Children.Add(new Border
+            {
+                Width = 30, Height = 38, CornerRadius = new CornerRadius(3), Background = Theme.Brush(Color.FromRgb((byte)shade, (byte)(shade + 6), (byte)(shade + 14))),
+                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(angle),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            });
+        var front = new Border { Width = 38, Height = 38, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (IconCache.Get(file, 128) is ImageSource img) front.Background = IconCache.Brush(img);
+        pile.Children.Add(front);
+        it.Tile.Child = new Viewbox { Child = pile };
+    }
+
     private string ViewOf(Item it) => it.Key == "downloads" ? _s.DownloadsView : StackOf(it)?.View ?? "grid";
     private string SortOf(Item it) => it.Key == "downloads" ? _s.DownloadsSort : StackOf(it)?.Sort ?? "date";
 
@@ -666,6 +717,17 @@ internal sealed class Dock : Window
                     if (downloads) _s.DownloadsView = key;
                     else if (st != null) st.View = key;
                     _s.Save();
+                });
+            m.Separator();
+            m.Caption("Dock icon");
+            string shows = IconOf(it);
+            foreach (var (key, label) in new[] { ("folder", "Folder"), ("newest", "Newest file") })
+                m.Radio(label, shows == key, () =>
+                {
+                    if (downloads) _s.DownloadsIcon = key;
+                    else if (st != null) st.Icon = key;
+                    _s.Save();
+                    CheckNewest();
                 });
             m.Separator();
             m.Caption("Sort by");
