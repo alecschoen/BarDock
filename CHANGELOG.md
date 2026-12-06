@@ -113,6 +113,8 @@ setup that opens once after updating. What's off costs nothing.
   keeps showing its name and buttons.
 - Switching the weather between °C and °F no longer pushes the right side of
   the bar off the screen for a moment.
+- The Night light tile works on PCs where Night light was never turned on
+  before, instead of only offering to open Settings.
 - With the Windows taskbar showing, the dock sits above it instead of over
   it.
 - Media problems are logged with the reason, so they can be looked into.

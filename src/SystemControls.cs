@@ -74,6 +74,13 @@ internal static class SystemControls
         try
         {
             var kind = wifi ? RadioKind.WiFi : RadioKind.Bluetooth;
+            // Ask first: switching can be refused (or throw) for an app that hasn't.
+            try
+            {
+                var access = await Radio.RequestAccessAsync();
+                if (access != RadioAccessStatus.Allowed) { Log.Write("radio set: access " + access); return false; }
+            }
+            catch (Exception ex) { Log.Write($"radio access: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}".TrimEnd()); }
             var radios = await Radio.GetRadiosAsync();
             var mine = radios.Where(r => r.Kind == kind).ToList();
             if (mine.Count == 0) return false;
@@ -87,7 +94,7 @@ internal static class SystemControls
         }
         catch (Exception ex)
         {
-            Log.Write("radio set: " + ex.Message);
+            Log.Write($"radio set: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}".TrimEnd());
             return false;
         }
     }
@@ -205,10 +212,13 @@ internal static class SystemControls
     // is the one Windows 10 and 11 write (documented by the open-source sem-reg project):
     //   43 42 01 00 0A 02 01 00 2A 06 <seconds since 1970, LEB128> 2A 2B 0E <body length, LEB128> 43 42 01
     //   body: 00 [10 00 when on] [D0 0A 02 when switched by hand] C6 14 <FILETIME, LEB128> 00 00 00 00
+    // Before Night light was ever switched on, the value is just the header and an empty record:
+    //   43 42 01 00 0A 02 01 00 2A 2A 00 00 00   (off)
     // Anything else is left alone and Settings opens instead.
 
     private const string NightKey = @"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
     private static readonly byte[] NightHead = { 0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06 };
+    private static readonly byte[] NightNeverUsed = { 0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x2A, 0x00, 0x00, 0x00 };
     private static readonly object NightGate = new();
     private static byte[]? _nightBefore;
 
@@ -237,7 +247,7 @@ internal static class SystemControls
             {
                 using var k = Registry.CurrentUser.OpenSubKey(NightKey, writable: true);
                 if (k?.GetValue("Data") is not byte[] old) return false;
-                if (ParseNight(old, out ulong epoch) is not bool) { LogOnce("night light layout", new FormatException("unexpected layout, length " + old.Length)); return false; }
+                if (ParseNight(old, out ulong epoch) is not bool) { LogOnce("night light layout", new FormatException("unexpected layout: " + Convert.ToHexString(old.Length > 64 ? old[..64] : old))); return false; }
                 var fresh = BuildNight(on, epoch);
                 _nightBefore = old;
                 k.SetValue("Data", fresh, RegistryValueKind.Binary);
@@ -275,6 +285,7 @@ internal static class SystemControls
     private static bool? ParseNight(byte[] d, out ulong epoch)
     {
         epoch = 0;
+        if (d.AsSpan().SequenceEqual(NightNeverUsed)) return false;
         int i = 0;
         if (!Expect(d, ref i, NightHead)) return null;
         if (!ReadLeb(d, ref i, out epoch)) return null;
