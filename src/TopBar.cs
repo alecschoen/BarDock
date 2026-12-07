@@ -193,7 +193,7 @@ internal sealed partial class TopBar : Window
         _volBtn.MouseWheel += (_, e) => { NudgeVolume(e.Delta > 0 ? 2 : -2); e.Handled = true; };
         _batText = Ui.Text("", _fg, 12);
         _batText.Margin = new Thickness(5, 0, 0, 0);
-        _batBtn = Ui.Button(Ui.Row(0, _batIcon, _batText), _t, () => OpenUri("ms-settings:batterysaver"), "Battery");
+        _batBtn = Ui.Button(Ui.Row(0, _batIcon, _batText), _t, () => { if (_s.BatteryCard) ToggleBatteryCard(); else OpenUri("ms-settings:batterysaver"); }, "Battery");
         var search = Ui.Button(Icons.Line(Icons.Search, 15, _fg, 1.9), _t, () => { if (_s.Search) SearchWindow.Toggle(_hub); else SendKeys(VK_LWIN, 0x53); },
             _s.Search ? "Search (" + _s.SearchShortcut + ")" : "Search (Win+S)");
         if (_hub.Tray is { } tray)

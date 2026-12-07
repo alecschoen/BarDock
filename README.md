@@ -164,11 +164,12 @@ Extras, each off until you turn it on (in the setup window or Settings),
 and costing nothing while off:
 
 - Top bar: search for apps, files, settings and sums (Ctrl+Shift+Enter
-  starts an app as administrator); a calendar from the
+  starts an app as administrator); a battery card with the time left and
+  Windows' power mode; a calendar from the
   clock (with events from calendar links you add); weather; a Control Center
   card of modules you can reorder or switch off (Wi-Fi, Bluetooth, Airplane
-  mode, Do not disturb, dark mode, night light, brightness, sound and its
-  output, what's playing, the battery), with lists of Wi-Fi networks and
+  mode, Do not disturb, Low power mode, dark mode, night light, brightness,
+  sound and its output, what's playing, the battery), with lists of Wi-Fi networks and
   Bluetooth devices to join or pair; BarDock's
   own Start menu, and a launcher on the Windows key;
   CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
@@ -380,6 +381,7 @@ src/
   ControlCenterModules.cs   its modules, their order and which are shown
   SettingsControlCenter.cs  the module list in Settings
   QuickToggles.cs           Airplane mode and Do not disturb
+  PowerMode.cs, BatteryCard.cs           Windows' power mode, the battery card
   ControlCenterLists.cs, RadioLists.cs   its Wi-Fi and Bluetooth lists
   StartMenu.cs              BarDock's Start menu and the Windows-key launcher
   SysMonitor.cs             CPU, memory and network speed

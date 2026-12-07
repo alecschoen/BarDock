@@ -100,6 +100,10 @@ internal sealed partial class TopBar
         ToggleCard(() => ControlCenter.Open_ != null, () => ControlCenter.Open_?.Close(), () => ControlCenter.ClosedAt,
             (right, top) => ControlCenter.Show(_hub, _s.Blur, right, top, _scale, wifiList));
 
+    private void ToggleBatteryCard() =>
+        ToggleCard(() => BatteryCard.Open_ != null, () => BatteryCard.Open_?.CloseMenu(), () => BatteryCard.ClosedAt,
+            (right, top) => BatteryCard.Show(_t, _s.Blur, right, top, _scale));
+
     /// <summary>The network and volume icons: BarDock's Control Center when it's on, else Windows' quick settings (Win+A).</summary>
     private void QuickSettings(bool wifiList)
     {

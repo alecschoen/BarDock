@@ -40,6 +40,7 @@ internal sealed partial class SettingsWindow
             Add(Toggle("Wi-Fi and Bluetooth lists", "Click Wi-Fi’s or Bluetooth’s name to see the networks and devices around, to connect or pair right there", _s.ControlCenterLists, on => _s.ControlCenterLists = on));
             Add(Indented(ControlCenterEditor()));
         }
+        Add(Toggle("Battery card", "Click the battery for the charge, time left and Windows’ power mode; off opens Windows’ battery settings", _s.BatteryCard, on => _s.BatteryCard = on));
         Add(Toggle("System info", "CPU, memory and network speed in the bar; click for the busiest apps", _s.SystemMonitor, on =>
         {
             _s.SystemMonitor = on;

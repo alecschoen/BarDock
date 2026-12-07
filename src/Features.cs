@@ -19,7 +19,7 @@ internal sealed record Feature(
 /// </summary>
 internal static class Features
 {
-    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13);
+    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13), V014 = new(0, 14);
 
     private static App A => App.Current_;
     private static Hub? H => A.HubRef;
@@ -28,6 +28,11 @@ internal static class Features
 
     public static readonly Feature[] All =
     {
+        new("Battery card", "Click the battery in the bar for the charge, time left and Windows’ power mode", V014, V014,
+            s => s.BatteryCard, (s, on) => s.BatteryCard = on, () => { }),
+        new("Low power mode", "A Control Center tile that switches Windows to best power efficiency, and back", V014, V014,
+            s => !s.ControlCenterHidden.Contains("power"),
+            (s, on) => { s.ControlCenterHidden.RemoveAll(x => x == "power"); if (!on) s.ControlCenterHidden.Add("power"); }, () => { }),
         new("Glass style", "Graphite glass (frosted white in light mode) with fine edges and rounder cards; off is the classic look", V013, V013,
             s => s.GlassLook, (s, on) => s.Look = on ? "glass" : "classic", () => A.ApplyLiveSoon()),
         new("More in the Control Center", "Airplane mode, Do not disturb, what’s playing and the battery, in modules you can reorder or switch off in Settings", V013, V013,

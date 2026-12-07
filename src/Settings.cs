@@ -103,6 +103,8 @@ internal sealed class Settings
     public double? WeatherLon { get; set; }
     /// <summary>c | f</summary>
     public string WeatherUnit { get; set; } = "c";
+    /// <summary>The bar's battery opens a card with the charge and Windows' power mode (off: Windows' battery settings).</summary>
+    public bool BatteryCard { get; set; } = true;
     /// <summary>A Control Center button: Wi-Fi, Bluetooth, dark mode, night light, brightness and sound.</summary>
     public bool ControlCenter { get; set; } = true;
     /// <summary>An arrow on the Control Center's Wi-Fi and Bluetooth tiles opens the networks or devices around.</summary>

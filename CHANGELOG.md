@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.14
+
+- **Battery card:** clicking the battery in the bar opens a card with the
+  charge and the time left, Windows' power mode (Best power efficiency,
+  Balanced or Best performance) to pick from, whether Energy saver is on,
+  and a way into Windows' power settings. Switch it off in Settings › Top
+  bar to have the battery open Windows' settings as before.
+- **Low power mode in the Control Center:** a new tile switches Windows to
+  Best power efficiency, and back to Balanced. It sits beside the battery
+  and can be moved or switched off like the other modules.
+- Windows has no way for apps to switch Energy saver itself, so the card
+  shows whether it's on and opens its settings.
+
 ## 0.13.4
 
 - **Run as administrator from search:** Ctrl+Shift+Enter (or Ctrl+Shift

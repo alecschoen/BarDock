@@ -31,7 +31,7 @@ internal sealed partial class ControlCenter
     private const string SlidersIcon = "M5 7h8M17 7h2M5 17h2M11 17h8M13 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0";
 
     // What the card knew when it last closed, so it opens showing that instead of dots.
-    private static SwitchState _lastWifi, _lastBt, _lastAir, _lastDnd;
+    private static SwitchState _lastWifi, _lastBt, _lastAir, _lastDnd, _lastPower;
     private static string? _lastSsid;
     private static List<string> _lastBtNames = new();
     private static DateTime _btNamesAt = DateTime.MinValue;
@@ -47,7 +47,7 @@ internal sealed partial class ControlCenter
     private readonly double _radius;
     private readonly HashSet<string> _shown;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly Tile _wifi, _bt, _air, _dnd, _dark, _night;
+    private readonly Tile _wifi, _bt, _air, _dnd, _dark, _night, _power;
     private readonly Slider _display, _sound;
     private FrameworkElement? _displayBox;
     private readonly TextBlock _outputName;
@@ -80,6 +80,7 @@ internal sealed partial class ControlCenter
         _bt = new Tile(this, TileKind.Row, "Bluetooth", M.BluetoothIcon, null, ToggleBluetooth, lists ? OpenBluetoothList : null, "Show Bluetooth devices");
         _air = new Tile(this, TileKind.Row, "Airplane mode", M.AirplaneIcon, null, ToggleAirplane);
         _dnd = new Tile(this, TileKind.Wide, "Do not disturb", M.MoonIcon, null, ToggleDnd);
+        _power = new Tile(this, TileKind.Wide, "Low power mode", M.LowPowerIcon, null, ToggleLowPower);
         _dark = new Tile(this, TileKind.Small, "Dark mode", M.ContrastIcon, M.ContrastFill, ToggleDark);
         _night = new Tile(this, TileKind.Small, "Night light", M.NightIcon, null, ToggleNight);
         _display = new Slider(this, M.SunIcon, v => { _brightSetAt = DateTime.Now; _lastBright = v; DisplayBrightness.Set(v); });
@@ -192,6 +193,7 @@ internal sealed partial class ControlCenter
                 switch (id)
                 {
                     case "dnd": blocks.Add(new Block(_dnd.Box, false, 50)); break;
+                    case "power": blocks.Add(new Block(_power.Box, false, 50)); break;
                     case "display": blocks.Add(new Block(_displayBox = DisplayModule(), true, 0)); break;
                     case "sound": blocks.Add(new Block(SoundModule(), true, 0)); break;
                     case "media": blocks.Add(new Block(MediaModule(), true, 0)); break;
@@ -440,10 +442,7 @@ internal sealed partial class ControlCenter
         var (pct, plugged) = battery;
         _batteryIcon.Child = Icons.Battery(pct, plugged && pct < 100, _fg, _accent);
         _batteryPct!.Text = pct + "%";
-        _batteryLeft!.Text = plugged ? (pct >= 100 ? "Charged" : "Charging")
-            : SystemStatus.BatteryLeft() is TimeSpan left
-                ? (left.TotalHours >= 1 ? $"{(int)left.TotalHours} h {left.Minutes} min left" : $"{Math.Max(1, left.Minutes)} min left")
-                : "On battery";
+        _batteryLeft!.Text = BatteryCard.Note(pct, plugged);
     }
 
     private FrameworkElement SettingsModule()
@@ -469,6 +468,7 @@ internal sealed partial class ControlCenter
         ShowBluetooth(_lastBt);
         ShowSimple(_air, _lastAir);
         ShowSimple(_dnd, _lastDnd);
+        ShowSimple(_power, _lastPower);
         ShowBool(_dark, _lastDark);
         ShowNight(_lastNight);
         if (_lastBright is int b && _displayBox != null && DisplayBrightness.Found is DisplayBrightness.Source.Laptop or DisplayBrightness.Source.Monitor)
@@ -480,7 +480,7 @@ internal sealed partial class ControlCenter
         ShowOutputs(_lastOutputs, _lastDefault);
     }
 
-    private sealed record Reading(string? Ssid, bool? Dark, bool? Night, int? Bright, bool BrightRead, SwitchState Air, SwitchState Dnd);
+    private sealed record Reading(string? Ssid, bool? Dark, bool? Night, int? Bright, bool BrightRead, SwitchState Air, SwitchState Dnd, SwitchState Power);
 
     private async void Refresh()
     {
@@ -496,7 +496,7 @@ internal sealed partial class ControlCenter
             // else changes it behind our back the way a laptop's brightness keys do.
             bool readBright = _displayBox != null && (probe || DisplayBrightness.Found == DisplayBrightness.Source.Laptop)
                               && (DateTime.Now - _brightSetAt).TotalSeconds > 2 && !_display.Dragging;
-            bool air = _shown.Contains("airplane") && !_air.Held, dnd = _shown.Contains("dnd") && !_dnd.Held;
+            bool air = _shown.Contains("airplane") && !_air.Held, dnd = _shown.Contains("dnd") && !_dnd.Held, power = _shown.Contains("power") && !_power.Held;
             bool fake = WifiNetworks.Fake;
             // The test aid keeps whatever was last switched.
             SwitchState fakeAir = _lastAir == SwitchState.Unknown ? SwitchState.Off : _lastAir, fakeDnd = _lastDnd == SwitchState.Unknown ? SwitchState.Off : _lastDnd;
@@ -512,7 +512,9 @@ internal sealed partial class ControlCenter
                 int? bright = readBright ? DisplayBrightness.Read(probe) : null;
                 var a = !air ? SwitchState.Unknown : fake ? fakeAir : QuickToggles.Airplane();
                 var d = !dnd ? SwitchState.Unknown : fake ? fakeDnd : QuickToggles.DoNotDisturb();
-                return new Reading(ssid, dark, night, bright, readBright, a, d);
+                var p = !power ? SwitchState.Unknown : PowerMode.Get() is not { } pm ? SwitchState.Unavailable
+                    : pm == PowerMode.Mode.Efficiency ? SwitchState.On : SwitchState.Off;
+                return new Reading(ssid, dark, night, bright, readBright, a, d, p);
             });
             var (wifi, bt) = await radios;
             var r = await rest;
@@ -528,6 +530,7 @@ internal sealed partial class ControlCenter
             PaintSwitch(); // an open list's own switch follows too
             if (r.Air != SwitchState.Unknown) { _lastAir = r.Air; ShowSimple(_air, r.Air); }
             if (r.Dnd != SwitchState.Unknown) { _lastDnd = r.Dnd; ShowSimple(_dnd, r.Dnd); }
+            if (r.Power != SwitchState.Unknown) { _lastPower = r.Power; ShowSimple(_power, r.Power); }
             _lastDark = r.Dark; ShowBool(_dark, r.Dark);
             _lastNight = r.Night; ShowNight(r.Night);
 
@@ -626,6 +629,9 @@ internal sealed partial class ControlCenter
 
     private void ToggleAirplane() => ToggleQuick(_air, QuickToggles.SetAirplane, "ms-settings:network-airplanemode", s => _lastAir = s);
     private void ToggleDnd() => ToggleQuick(_dnd, QuickToggles.SetDoNotDisturb, "ms-settings:notifications", s => _lastDnd = s);
+    // On: Windows' "Best power efficiency"; off: back to Balanced.
+    private void ToggleLowPower() => ToggleQuick(_power, on => PowerMode.Set(on ? PowerMode.Mode.Efficiency : PowerMode.Mode.Balanced),
+        "ms-settings:powersleep", s => _lastPower = s);
 
     private async void ToggleDark()
     {

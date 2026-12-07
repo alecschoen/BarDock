@@ -20,6 +20,7 @@ internal static class ControlCenterModules
     public const string ContrastFill = "M12 3a9 9 0 0 1 0 18z";
     public const string NightIcon = "M12 3v3M4.9 7.9l2.1 2.1M19.1 7.9l-2.1 2.1M2 18h20M7 18a5 5 0 0 1 10 0";
     public const string SunIcon = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4";
+    public const string LowPowerIcon = BatteryCard.LeafIcon;
     public const string BatteryIcon = "M4 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 11v2";
 
     public static readonly Module[] All =
@@ -34,6 +35,7 @@ internal static class ControlCenterModules
         new("sound", "Sound", "Volume and where sound goes", Icons.VolumeLoud),
         new("media", "Now playing", "What’s playing, to pause or skip", Icons.Music),
         new("battery", "Battery", "Charge and time left, on a laptop", BatteryIcon),
+        new("power", "Low power mode", "Windows’ power mode: best power efficiency, or back to balanced", LowPowerIcon),
         new("settings", "Settings", "Into Windows Settings", MenuIcons.Gear),
     };
 
