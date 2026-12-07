@@ -2,6 +2,11 @@
 
 ## 0.13.4
 
+- **Run as administrator from search:** Ctrl+Shift+Enter (or Ctrl+Shift
+  and a click) starts the chosen app, Windows tool or program as
+  administrator, as in Windows' own search. The row's hint says "As
+  administrator" while Ctrl and Shift are held. Declining Windows' prompt
+  starts nothing; what can't run as administrator starts as usual.
 - **Disconnect connected Bluetooth headphones:** the Bluetooth list now
   shows Disconnect beside a connected headset or speaker on every PC. On
   PCs where reading a disconnected sound device never finishes, connected

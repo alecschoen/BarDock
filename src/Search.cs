@@ -102,6 +102,7 @@ internal sealed class SearchWindow : Window
         public SearchItem? Item;
         public bool IsCalc;
         public Action Invoke = null!;
+        public Action? InvokeAsAdmin;          // only for what can run as administrator
         public Action<bool> Paint = null!;
     }
 
@@ -201,6 +202,8 @@ internal sealed class SearchWindow : Window
         };
         _box.TextChanged += (_, _) => OnQueryChanged();
         PreviewKeyDown += OnKey;
+        PreviewKeyDown += OnModifiers;
+        PreviewKeyUp += OnModifiers;
         Deactivated += (_, _) =>
         {
             if (_closing) return;
@@ -481,6 +484,7 @@ internal sealed class SearchWindow : Window
                 name.Foreground = on ? _white : _fg;
                 detail.Foreground = on ? _whiteSub : _sub;
                 hint.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                hintText.Text = on && item.CanRunAsAdmin && AdminKeys() ? "As administrator" : "Enter";
             },
             Invoke = () =>
             {
@@ -488,6 +492,14 @@ internal sealed class SearchWindow : Window
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     try { item.Open(); } catch (Exception ex) { Log.Write("search open: " + ex.Message); }
+                }));
+            },
+            InvokeAsAdmin = !item.CanRunAsAdmin ? null : () =>
+            {
+                CloseSearch();
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try { item.OpenAsAdmin(); } catch (Exception ex) { Log.Write("search open as admin: " + ex.Message); }
                 }));
             },
         };
@@ -513,8 +525,19 @@ internal sealed class SearchWindow : Window
             ev.Handled = true;
             if (_closing) return;
             Select(index);
-            e.Invoke();
+            if (AdminKeys() && e.InvokeAsAdmin != null) e.InvokeAsAdmin(); else e.Invoke();
         };
+    }
+
+    /// <summary>Ctrl+Shift held: Enter or a click runs the chosen app as administrator, as in Windows' search.</summary>
+    private static bool AdminKeys() => (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift);
+
+    /// <summary>The chosen row's hint follows Ctrl and Shift as they're pressed and let go.</summary>
+    private void OnModifiers(object sender, KeyEventArgs e)
+    {
+        var k = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (k is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift && _sel >= 0 && _sel < _entries.Count)
+            _entries[_sel].Paint(true);
     }
 
     private void Select(int index)
@@ -582,7 +605,11 @@ internal sealed class SearchWindow : Window
                 e.Handled = true;
                 break;
             case Key.Enter:
-                if (_sel >= 0 && _sel < _entries.Count) _entries[_sel].Invoke();
+                if (_sel >= 0 && _sel < _entries.Count)
+                {
+                    var en = _entries[_sel];
+                    if (AdminKeys() && en.InvokeAsAdmin != null) en.InvokeAsAdmin(); else en.Invoke();
+                }
                 e.Handled = true;
                 break;
             case Key.Tab:

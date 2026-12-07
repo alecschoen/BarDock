@@ -18,6 +18,16 @@ internal enum SearchKind { App, Setting, File }
 internal sealed record SearchItem(SearchKind Kind, string Name, string Detail, string Target, string IconKey, string Keywords = "")
 {
     public void Open() => Launcher.Launch(Target);
+
+    /// <summary>Apps, Windows tools and programs can start as administrator (Ctrl+Shift+Enter, as in Windows' search).</summary>
+    public bool CanRunAsAdmin => Kind switch
+    {
+        SearchKind.App => true,
+        SearchKind.Setting => !Target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase),
+        _ => Path.GetExtension(Target).ToLowerInvariant() is ".exe" or ".lnk" or ".bat" or ".cmd" or ".msc",
+    };
+
+    public void OpenAsAdmin() => Launcher.Launch(Target, null, asAdmin: true);
 }
 
 /// <summary>Ranking shared by apps and settings: whole name, then the start of the name, then the start of any word, then anywhere.</summary>

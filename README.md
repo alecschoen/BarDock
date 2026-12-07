@@ -163,7 +163,8 @@ and their switches; it's under General in Settings too.
 Extras, each off until you turn it on (in the setup window or Settings),
 and costing nothing while off:
 
-- Top bar: search for apps, files, settings and sums; a calendar from the
+- Top bar: search for apps, files, settings and sums (Ctrl+Shift+Enter
+  starts an app as administrator); a calendar from the
   clock (with events from calendar links you add); weather; a Control Center
   card of modules you can reorder or switch off (Wi-Fi, Bluetooth, Airplane
   mode, Do not disturb, dark mode, night light, brightness, sound and its

@@ -12,8 +12,20 @@ internal static class Launcher
 {
     private static readonly Dictionary<string, string?> TargetCache = new(StringComparer.OrdinalIgnoreCase);
 
-    public static void Launch(string path, string? args = null)
+    /// <summary>Start <paramref name="path"/>. With <paramref name="asAdmin"/> Windows asks to run it as administrator;
+    /// when it can't be (a Store app that doesn't allow it, say) it starts as usual, and a declined prompt starts nothing.</summary>
+    public static void Launch(string path, string? args = null, bool asAdmin = false)
     {
+        if (asAdmin)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = "runas", Arguments = args ?? "", WorkingDirectory = SafeDir(path) });
+                return;
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { return; } // the prompt was declined
+            catch (Exception ex) { Log.Write("launch as admin " + path + ": " + ex.Message); }
+        }
         try
         {
             if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("::"))
