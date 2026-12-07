@@ -558,16 +558,15 @@ internal sealed class SearchWindow : Window
         if (bar >= 0) { path = key[(bar + 1)..]; key = key[..bar]; }
         if (IconMemo.TryGetValue(key, out var known)) { ApplyIcon(holder, known, item.Kind); return; }
         holder.Background = _tile;
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-        {
-            if (_closing) return;
-            if (!IconMemo.TryGetValue(key, out var img))
-            {
-                img = IconCache.Get(path, 64);
-                IconMemo[key] = img;
-            }
-            ApplyIcon(holder, img, item.Kind);
-        }));
+        LoadIcon(holder, item.Kind, key, path);
+    }
+
+    /// <summary>A new icon, from the icon thread: the search box never stops while Windows looks for one.</summary>
+    private async void LoadIcon(Border holder, SearchKind kind, string key, string path)
+    {
+        var img = await IconCache.GetAsync(path, 64);
+        IconMemo[key] = img;
+        if (!_closing) ApplyIcon(holder, img, kind);
     }
 
     private void ApplyIcon(Border holder, ImageSource? img, SearchKind kind)

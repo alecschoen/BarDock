@@ -110,7 +110,9 @@ internal sealed class StackView
     {
         _content.Children.Clear();
         _press = null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var items = Launcher.FolderItems(_folder, _sort, MaxItems, out int total);
+        if (sw.ElapsedMilliseconds > 300) Log.Write($"stack: reading the folder took {sw.ElapsedMilliseconds} ms");
 
         // Header: (back) name … count
         var head = new DockPanel { Height = 30, Margin = new Thickness(6, 1, 8, 3), LastChildFill = true };
@@ -263,14 +265,15 @@ internal sealed class StackView
         return d.Year == DateTime.Today.Year ? t.ToString("d MMM") : t.ToString("d MMM yyyy");
     }
 
-    /// <summary>Icons come in after the panel is up, so a big folder opens straight away.</summary>
-    private void LoadIcon(Border b, string path, int px)
+    /// <summary>
+    /// Icons come in after the panel is up, from the icon thread, so a big folder opens straight away and the
+    /// panel never stops while Windows looks for an icon.
+    /// </summary>
+    private async void LoadIcon(Border b, string path, int px)
     {
-        b.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-        {
-            if (_closed) return;
-            if (IconCache.Get(path, px) is ImageSource img) b.Background = IconCache.Brush(img);
-        }));
+        if (IconCache.TryCached(path, px, out var img)) { if (img != null) b.Background = IconCache.Brush(img); return; }
+        img = await IconCache.GetAsync(path, px);
+        if (!_closed && img != null) b.Background = IconCache.Brush(img);
     }
 
     // ───────────────────────── using it ─────────────────────────

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.1
+
+- **Opening a folder in the dock no longer freezes the dock.** After the
+  PC had been on for a while, the first folder opened could hang for a few
+  seconds while Windows found its files' icons. Icons now load in the
+  background and appear as they come; search's icons too.
+
 ## 0.14
 
 - **Battery card:** clicking the battery in the bar opens a card with the

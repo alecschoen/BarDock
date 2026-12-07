@@ -5,7 +5,10 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 
 namespace BarDock;
@@ -61,10 +64,58 @@ internal static class IconCache
     {
         if (string.IsNullOrEmpty(path)) return null;
         string key = path + "|" + sizePx;
-        if (Cache.TryGetValue(key, out var img)) return img;
-        img = StoreAppLogo(path, sizePx) ?? Load(path, sizePx);
-        Cache[key] = img;
+        lock (Cache) if (Cache.TryGetValue(key, out var cached)) return cached;
+        var img = StoreAppLogo(path, sizePx) ?? Load(path, sizePx);
+        lock (Cache) Cache[key] = img;
         return img;
+    }
+
+    /// <summary>The icon if it's been loaded before; false when it hasn't (it may still be null when it has).</summary>
+    public static bool TryCached(string path, int sizePx, out ImageSource? img)
+    {
+        img = null;
+        if (string.IsNullOrEmpty(path)) return true;
+        lock (Cache) return Cache.TryGetValue(path + "|" + sizePx, out img);
+    }
+
+    private static Dispatcher? _worker;
+
+    /// <summary>
+    /// The icon, loaded on a thread of its own so the bar and dock never wait for it. The first icon of a kind
+    /// can take seconds: Windows loads the programs that draw those icons only when asked, and unloads them
+    /// again after a while, and a disk that has gone to sleep has to wake up first.
+    /// </summary>
+    public static Task<ImageSource?> GetAsync(string path, int sizePx = 128)
+    {
+        if (TryCached(path, sizePx, out var img)) return Task.FromResult(img);
+        return Worker().InvokeAsync(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var r = Get(path, sizePx);
+            if (sw.ElapsedMilliseconds > 500) Log.Write($"icon for a {Path.GetExtension(path)} took {sw.ElapsedMilliseconds} ms");
+            return r;
+        }).Task;
+    }
+
+    /// <summary>The icon thread: an STA one with its own message loop, as the shell's icon code expects.</summary>
+    private static Dispatcher Worker()
+    {
+        lock (Cache)
+        {
+            if (_worker != null) return _worker;
+            using var ready = new ManualResetEventSlim();
+            Dispatcher? d = null;
+            var t = new Thread(() =>
+            {
+                d = Dispatcher.CurrentDispatcher;
+                ready.Set();
+                Dispatcher.Run();
+            }) { IsBackground = true, Name = "BarDock icons" };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            ready.Wait();
+            return _worker = d!;
+        }
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -78,7 +129,7 @@ internal static class IconCache
     public static ImageSource? FromResource(string spec, int sizePx = 128)
     {
         string key = "res:" + spec + "|" + sizePx;
-        if (Cache.TryGetValue(key, out var cached)) return cached;
+        lock (Cache) if (Cache.TryGetValue(key, out var cached)) return cached;
         ImageSource? img = null;
         IntPtr h = IntPtr.Zero;
         try
@@ -99,7 +150,7 @@ internal static class IconCache
         }
         catch (Exception ex) { Log.Write("icon " + spec + ": " + ex.Message); }
         finally { if (h != IntPtr.Zero) DestroyIcon(h); }
-        Cache[key] = img;
+        lock (Cache) Cache[key] = img;
         return img;
     }
 

@@ -889,7 +889,7 @@ internal sealed class Dock : Window
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             });
         var front = new Border { Width = 38, Height = 38, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        if (IconCache.Get(file, 128) is ImageSource img) front.Background = IconCache.Brush(img);
+        SetIconLater(front, file, 128);
         pile.Children.Add(front);
         it.Tile.Child = new Viewbox { Child = pile };
     }
@@ -1200,7 +1200,9 @@ internal sealed class Dock : Window
             // As many files as fit between the dock and the top bar (at most 10).
             double step = S + 10, panelH = S + 2 * Pad;
             int count = (int)Math.Clamp(Math.Floor((_maxH - panelH - BottomMargin - 14 - 40) / step) - 1, 2, 10);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var files = Launcher.RecentFiles(folder, count, sort);
+            if (sw.ElapsedMilliseconds > 300) Log.Write($"stack: reading the folder took {sw.ElapsedMilliseconds} ms");
             foreach (var file in files) _fan.Add(NewFanItem(file, folder));
             _fan.Add(NewFanItem(null, folder)); // "Open in File Explorer" at the top
             foreach (var f in _fan) _root.Children.Add(f.Root);
@@ -1226,13 +1228,24 @@ internal sealed class Dock : Window
         _fanU = 0;
     }
 
+    /// <summary>
+    /// A file's icon as <paramref name="b"/>'s background: at once when it's been loaded before, else when the icon
+    /// thread has it, so the dock never stops while Windows looks for an icon.
+    /// </summary>
+    private static async void SetIconLater(Border b, string path, int px)
+    {
+        if (IconCache.TryCached(path, px, out var img)) { if (img != null) b.Background = IconCache.Brush(img); return; }
+        img = await IconCache.GetAsync(path, px);
+        if (img != null) b.Background = IconCache.Brush(img);
+    }
+
     private FanItem NewFanItem(FileSystemInfo? file, string folder)
     {
         var f = new FanItem { File = file! };
         double size = S * 1.0;
         f.Icon.Width = size; f.Icon.Height = size;
         if (file == null) f.Icon.Child = new FolderIcon(FolderIcon.GlyphFor(folder));
-        else if (IconCache.Get(file.FullName, 128) is ImageSource img) f.Icon.Background = IconCache.Brush(img);
+        else SetIconLater(f.Icon, file.FullName, 128);
         string text = file?.Name ?? "Open in File Explorer";
         if (text.Length > 34) text = text[..22] + "…" + text[^10..];
         var tb = Ui.Text(text, _fg, 12, FontWeights.SemiBold);
