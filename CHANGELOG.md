@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.4
+
+- **Disconnect connected Bluetooth headphones:** the Bluetooth list now
+  shows Disconnect beside a connected headset or speaker on every PC. On
+  PCs where reading a disconnected sound device never finishes, connected
+  devices had no button at all; BarDock now reads the connected ones on
+  their own, and a device you disconnect keeps its Connect button.
+
 ## 0.13.3
 
 - **Style switches straight away:** choosing Glass or Classic in Settings ›

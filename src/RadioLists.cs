@@ -166,10 +166,16 @@ internal static class BtDevices
             // Which devices can be connected from here comes from Windows' audio endpoints. On some PCs asking a
             // disconnected device's endpoint never returns, so it gets a few seconds; without it the devices are
             // still listed (the ones it knew from an earlier look keep their Connect button).
+            // The connected ones are read on their own as well: that never hangs, so a connected headset always
+            // gets its Disconnect button, even on a PC where the full look never finishes.
             var audioTask = BtAudio.ContainersAsync();
+            var activeTask = BtAudio.ConnectedContainersAsync();
             var all = await PairedWatch.ReadAsync(TimeSpan.FromSeconds(8), "bluetooth paired");
             if (all == null) return null;
             var audio = await Within(audioTask, TimeSpan.FromSeconds(4), "bluetooth audio lookup") ?? BtAudio.LastKnown;
+            var active = await Within(activeTask, TimeSpan.FromSeconds(3), "bluetooth connected audio lookup");
+            if (active != null) BtAudio.Remember(active);
+            audio = audio.Union(BtAudio.Remembered).ToHashSet();
             foreach (var d in all)
             {
                 if (string.IsNullOrWhiteSpace(d.Name)) continue;
@@ -519,10 +525,12 @@ internal static class BtAudio
     private static readonly Guid IidTopology = new("2A07407E-6497-4A18-9787-32F79BD0D98F"), IidKsControl = new("28F54685-06FD-11D2-B27A-00A0C9223196");
 
     /// <summary>The Bluetooth sound devices' filters, by their container (the physical device).</summary>
-    private static Dictionary<Guid, List<string>> Filters(IMMDeviceEnumerator en)
+    /// <remarks>Only the connected devices' endpoints (<paramref name="states"/> = StateActive) is quick everywhere;
+    /// on some PCs a disconnected device's endpoint never answers.</remarks>
+    private static Dictionary<Guid, List<string>> Filters(IMMDeviceEnumerator en, int states, Guid? only = null)
     {
         var map = new Dictionary<Guid, List<string>>();
-        if (en.EnumAudioEndpoints(eAll, StateActive | StateUnplugged, out var all) != 0 || all == null) return map;
+        if (en.EnumAudioEndpoints(eAll, states, out var all) != 0 || all == null) return map;
         all.GetCount(out uint n);
         for (uint i = 0; i < n; i++)
         {
@@ -530,7 +538,7 @@ internal static class BtAudio
             {
                 if (all.Item(i, out var ep) != 0 || ep == null) continue;
                 var cid = Container(ep);
-                if (cid == null) continue;
+                if (cid == null || (only != null && cid != only)) continue;
                 var iid = IidTopology;
                 if (ep.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var o) != 0 || o is not IDeviceTopology topo) continue;
                 if (topo.GetConnector(0, out var conn) != 0 || conn == null) continue;
@@ -581,18 +589,37 @@ internal static class BtAudio
         var t = OnSta(() =>
         {
             var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
-            var found = Filters(en).Keys.ToHashSet();
+            var found = Filters(en, StateActive | StateUnplugged).Keys.ToHashSet();
             LastKnown = found;
+            Remember(found);
             return found;
         }, new HashSet<Guid>());
         _looking = t;
         return t;
     }
 
+    private static readonly object RememberGate = new();
+    private static HashSet<Guid> _remembered = new();
+
+    /// <summary>Every sound device seen switchable since BarDock started, so one disconnected from here keeps its
+    /// Connect button on a PC where the full look never finishes.</summary>
+    public static HashSet<Guid> Remembered { get { lock (RememberGate) return new HashSet<Guid>(_remembered); } }
+
+    public static void Remember(IEnumerable<Guid> ids) { lock (RememberGate) _remembered.UnionWith(ids); }
+
+    /// <summary>The connected sound devices that can be disconnected from here; quick, as it reads only those.</summary>
+    public static Task<HashSet<Guid>> ConnectedContainersAsync() => OnSta(() =>
+    {
+        var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
+        return Filters(en, StateActive).Keys.ToHashSet();
+    }, new HashSet<Guid>());
+
     public static Task<bool> SetConnectedAsync(Guid container, bool connect) => OnSta(() =>
     {
         var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
-        if (!Filters(en).TryGetValue(container, out var filters)) return false;
+        // Disconnecting needs only the connected device's endpoints, so it doesn't wait on a disconnected one.
+        // Only this device's endpoints are asked, so another device's that never answers can't hold it up.
+        if (!Filters(en, connect ? StateActive | StateUnplugged : StateActive, container).TryGetValue(container, out var filters)) return false;
         bool any = false;
         foreach (var f in filters)
         {
