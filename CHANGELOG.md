@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.2
+
+- **Glass looks like glass:** the bar, the dock, menus and the Control
+  Center let more of the blurred colours behind them show through, and
+  cards are a little rounder. Before, Glass was hardly different from
+  Classic, and its bar and dock were even a little more solid. Classic is
+  unchanged.
+
 ## 0.13.1
 
 - **Bluetooth shows your connected devices again:** on some PCs Windows

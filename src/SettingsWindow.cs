@@ -711,8 +711,8 @@ internal sealed partial class SettingsWindow : Window
         {
             var glass = light ? Color.FromRgb(246, 246, 248) : Color.FromRgb(36, 36, 42);
             fg = Theme.Brush(light ? Color.FromRgb(0x1C, 0x1C, 0x22) : Color.FromRgb(0xF2, 0xF2, 0xF4));
-            barBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? 225 : 255), glass.R, glass.G, glass.B));
-            dockBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? 185 : 255), glass.R, glass.G, glass.B));
+            barBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? (light ? 175 : 150) : 255), glass.R, glass.G, glass.B));
+            dockBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? 130 - (light ? 0 : 10) : 255), glass.R, glass.G, glass.B));
             line = Theme.Brush(light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255));
         }
 

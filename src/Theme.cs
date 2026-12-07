@@ -54,16 +54,19 @@ internal sealed class Theme
         Glass = s.GlassLook;
         if (!Glass) return;
 
-        // Glass: one neutral tone for every surface, a little more see-through on the dock, and a softer edge.
-        CardRadius = 16;
+        // Glass: one neutral tone for every surface, see-through enough that the blurred colours behind show (the
+        // mockup's blur also brightened them, which Windows' blur doesn't), and a softer edge. The bar's pills and the
+        // dock are more see-through than Classic's (they sit over the wallpaper); cards keep the main text at 5:1
+        // contrast even over a white page behind.
+        CardRadius = 18;
         if (dark)
         {
             Fg = Color.FromRgb(0xF2, 0xF2, 0xF4);
             Edge = Color.FromArgb(28, 255, 255, 255);
-            PillBg = Color.FromArgb((byte)(blur ? 200 : 240), 36, 36, 42);
-            BarBg = Color.FromArgb((byte)(blur ? 215 : 242), 36, 36, 42);
-            DockBg = Color.FromArgb((byte)(blur ? 185 : 235), 36, 36, 42);
-            CardBg = Color.FromArgb((byte)(blur ? 205 : 245), 36, 36, 42);
+            PillBg = Color.FromArgb((byte)(blur ? 150 : 240), 36, 36, 42);
+            BarBg = Color.FromArgb((byte)(blur ? 175 : 242), 36, 36, 42);
+            DockBg = Color.FromArgb((byte)(blur ? 120 : 235), 36, 36, 42);
+            CardBg = Color.FromArgb((byte)(blur ? 175 : 245), 36, 36, 42);
             Tooltip = Color.FromArgb(240, 36, 36, 42);
         }
         else
@@ -71,10 +74,10 @@ internal sealed class Theme
             Fg = Color.FromRgb(0x1C, 0x1C, 0x22);
             Edge = Color.FromArgb(22, 0, 0, 0);
             // A little less see-through than the dark glass: dark text has to stay readable over bright wallpapers.
-            PillBg = Color.FromArgb((byte)(blur ? 205 : 240), 246, 246, 248);
-            BarBg = Color.FromArgb((byte)(blur ? 228 : 245), 246, 246, 248);
-            DockBg = Color.FromArgb((byte)(blur ? 180 : 235), 246, 246, 248);
-            CardBg = Color.FromArgb((byte)(blur ? 225 : 248), 248, 248, 250);
+            PillBg = Color.FromArgb((byte)(blur ? 175 : 240), 246, 246, 248);
+            BarBg = Color.FromArgb((byte)(blur ? 200 : 245), 246, 246, 248);
+            DockBg = Color.FromArgb((byte)(blur ? 130 : 235), 246, 246, 248);
+            CardBg = Color.FromArgb((byte)(blur ? 195 : 248), 248, 248, 250);
             Tooltip = Color.FromArgb(242, 248, 248, 250);
         }
     }
