@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.3
+
+- **Style switches straight away:** choosing Glass or Classic in Settings ›
+  Appearance now redraws the bar and the dock at once. Before, the change
+  only showed after BarDock restarted.
+
 ## 0.13.2
 
 - **Glass looks like glass:** the bar, the dock, menus and the Control

@@ -26,7 +26,7 @@ internal sealed partial class SettingsWindow : Window
     public static string StartedWith = "";
 
     public static string RestartKey(Settings s) =>
-        string.Join("|", s.Dark, s.Accent, s.AccentSource, s.Blur, s.HideTaskbar, s.ShowDock, s.DockIconSize, s.Tray, s.ShowWindowTitle,
+        string.Join("|", s.Dark, s.Accent, s.AccentSource, s.Blur, s.Look, s.HideTaskbar, s.ShowDock, s.DockIconSize, s.Tray, s.ShowWindowTitle,
             // Apps' badges, progress and calls for attention are only listened for when one of them is on at start.
             s.DockBadges || s.DockProgress || s.DockBounce || s.DockAttentionDot);
 
