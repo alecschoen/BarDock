@@ -12,6 +12,8 @@
   and can be moved or switched off like the other modules.
 - Windows has no way for apps to switch Energy saver itself, so the card
   shows whether it's on and opens its settings.
+- App badges on the dock (like Teams' status) are drawn at their own size
+  instead of enlarged, so they stay sharp. They're smaller than before.
 
 ## 0.13.4
 

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using static BarDock.Native;
@@ -47,12 +48,14 @@ internal sealed class Dock : Window
         public DateTime AttnStart = DateTime.MinValue;
         /// <summary>An app asked for attention and hasn't been brought to the front since.</summary>
         public bool Attention, WasFlashing;
-        /// <summary>Badge, progress bar and attention dot, drawn over the icon (only made when apps' signals are on).</summary>
+        /// <summary>Progress bar and attention dot, drawn over the icon and scaled with it (only made when apps' signals are on).</summary>
         public Viewbox? Deco;
+        /// <summary>The app's badge, beside the icon's top-right corner: drawn at its own pixel size, never stretched, so it stays sharp.</summary>
         public Image? BadgeImg;
         public Border? ProgTrack, ProgFill;
         public Ellipse? AttnDot;
         public TaskSignals.ProgressKind ProgKind;
+        public bool BadgeLaidOut;
         /// <summary>The "springy" motion: how big the icon is drawn (1 = its size) and how fast that's changing.</summary>
         public double Spring = 1, SpringV;
         public double X, Size, Center;
@@ -240,6 +243,7 @@ internal sealed class Dock : Window
         SetWindowPos(_hwnd, HWND_TOPMOST, mon.Left + mon.Width / 2 - 50, mon.Bottom - 100, 100, 100, SWP_NOACTIVATE);
         _scale = GetDpiForWindow(_hwnd) / 96.0;
         if (_scale <= 0) _scale = 1;
+        foreach (var it in _items) it.BadgeLaidOut = false; // badges are sized in screen pixels
         double baseW = BaseWidth();
         double monW = mon.Width / _scale;
         _winW = Math.Min(monW, Math.Max(700, baseW * MaxScale + 2 * S + 560));
@@ -366,7 +370,7 @@ internal sealed class Dock : Window
         {
             var old = new Dictionary<string, Item>();
             foreach (var it in _items) old[it.Key] = it;
-            foreach (var it in _items) { _root.Children.Remove(it.Tile); _root.Children.Remove(it.Dot); if (it.Deco != null) _root.Children.Remove(it.Deco); }
+            foreach (var it in _items) { _root.Children.Remove(it.Tile); _root.Children.Remove(it.Dot); if (it.Deco != null) _root.Children.Remove(it.Deco); if (it.BadgeImg != null) _root.Children.Remove(it.BadgeImg); }
             _items.Clear();
             foreach (var d in list)
             {
@@ -377,7 +381,11 @@ internal sealed class Dock : Window
                 _items.Add(it);
                 _root.Children.Add(it.Tile);
                 _root.Children.Add(it.Dot);
-                if (_hub.Signals != null && it.Kind == Kind.App) _root.Children.Add(it.Deco ??= MakeDeco(it));
+                if (_hub.Signals != null && it.Kind == Kind.App)
+                {
+                    _root.Children.Add(it.Deco ??= MakeDeco(it));
+                    _root.Children.Add(it.BadgeImg!);
+                }
             }
             _itemsKey = key;
             Reposition();
@@ -462,14 +470,15 @@ internal sealed class Dock : Window
     }
     private static readonly Brush AttnBrush = Theme.Brush(Color.FromRgb(0xF5, 0x9E, 0x0B));
 
-    /// <summary>The badge, progress bar and attention dot over an app's icon, laid out on a 52-unit icon and scaled with it.</summary>
+    /// <summary>The progress bar and attention dot over an app's icon, laid out on a 52-unit icon and scaled with it; and
+    /// its badge, which is laid out on its own (see <see cref="PlaceBadge"/>).</summary>
     private Viewbox MakeDeco(Item it)
     {
         var c = new Canvas { Width = 52, Height = 52 };
-        it.BadgeImg = new Image { Width = 22, Height = 22, Visibility = Visibility.Collapsed };
-        RenderOptions.SetBitmapScalingMode(it.BadgeImg, BitmapScalingMode.HighQuality);
-        it.BadgeImg.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.45 };
-        Canvas.SetLeft(it.BadgeImg, 36); Canvas.SetTop(it.BadgeImg, -6);
+        it.BadgeImg = new Image { Stretch = Stretch.Fill, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+        RenderOptions.SetBitmapScalingMode(it.BadgeImg, BitmapScalingMode.NearestNeighbor);
+        it.BadgeImg.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 3, ShadowDepth = 1, Opacity = 0.4 };
+        Panel.SetZIndex(it.BadgeImg, 6);
         it.ProgFill = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Background = Brushes.White };
         it.ProgTrack = new Border
         {
@@ -481,11 +490,31 @@ internal sealed class Dock : Window
         it.AttnDot = new Ellipse { Width = 14, Height = 14, Fill = AttnBrush, Stroke = Theme.Brush(Color.FromRgb(_t.DockBg.R, _t.DockBg.G, _t.DockBg.B)), StrokeThickness = 2, Visibility = Visibility.Collapsed };
         Canvas.SetTop(it.AttnDot, -4);
         c.Children.Add(it.ProgTrack);
-        c.Children.Add(it.BadgeImg);
         c.Children.Add(it.AttnDot);
         var v = new Viewbox { Child = c, Stretch = Stretch.Uniform, IsHitTestVisible = false };
         Panel.SetZIndex(v, 5);
         return v;
+    }
+
+    /// <summary>
+    /// Put the badge on the icon drawn at (left, top), <paramref name="drawn"/> DIPs square: its middle where the
+    /// icon's top-right corner is, at the picture's own size in screen pixels and on whole pixels, as the taskbar
+    /// shows it. Apps send small pictures (Teams' status is about 16 pixels), which blur when they're enlarged.
+    /// </summary>
+    private void PlaceBadge(Item it, double left, double top, double drawn)
+    {
+        var b = it.BadgeImg;
+        if (b?.Source == null) return;
+        if (!it.BadgeLaidOut)
+        {
+            int px = b.Source is BitmapSource bs ? bs.PixelWidth : 16, py = b.Source is BitmapSource bs2 ? bs2.PixelHeight : 16;
+            b.Width = px / _scale; b.Height = py / _scale;
+            it.BadgeLaidOut = true;
+        }
+        double cx = left + drawn * 47 / 52, cy = top + drawn * 5 / 52;
+        Canvas.SetLeft(b, Math.Round((cx - b.Width / 2) * _scale) / _scale);
+        Canvas.SetTop(b, Math.Round((cy - b.Height / 2) * _scale) / _scale);
+        b.Opacity = it.Tile.Opacity;
     }
 
     /// <summary>Show what apps sent about their windows: badges, progress, and bounce for attention.</summary>
@@ -516,8 +545,12 @@ internal sealed class Dock : Window
             }
             it.WasFlashing = flashing;
 
-            it.BadgeImg.Source = badge;
-            it.BadgeImg.Visibility = badge != null ? Visibility.Visible : Visibility.Collapsed;
+            if (it.BadgeImg.Source != badge)
+            {
+                it.BadgeImg.Source = badge;
+                it.BadgeImg.Visibility = badge != null ? Visibility.Visible : Visibility.Collapsed;
+                it.BadgeLaidOut = false;
+            }
             it.AttnDot.Visibility = it.Attention ? Visibility.Visible : Visibility.Collapsed;
             Canvas.SetLeft(it.AttnDot, badge != null ? -4 : 42);
 
@@ -1663,6 +1696,7 @@ internal sealed class Dock : Window
                 Canvas.SetLeft(it.Deco, drawX - (drawn - size) / 2); Canvas.SetTop(it.Deco, panelBottom - Pad - drawn - bounce - lift - it.Rise.Value);
                 it.Deco.Width = drawn; it.Deco.Height = drawn;
                 it.Deco.Opacity = it.Tile.Opacity;
+                PlaceBadge(it, drawX - (drawn - size) / 2, panelBottom - Pad - drawn - bounce - lift - it.Rise.Value, drawn);
             }
             x += size + Gap;
         }
