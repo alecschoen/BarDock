@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 src="${1:-out/small}"
-version="${2:-$(sed -n 's:.*<Version>\([0-9]*\.[0-9]*\).*</Version>.*:\1:p' BarDock.csproj)}"
+version="${2:-$(sed -n 's:.*<Version>\([0-9.]*\)</Version>.*:\1:p' BarDock.csproj | sed 's:^\([0-9]*\.[0-9]*\)\.0$:\1:')}"
 
 # Inno Setup 6, as linked from https://jrsoftware.org/isdl.php (the files are hosted on GitHub).
 inno_version=6.7.4

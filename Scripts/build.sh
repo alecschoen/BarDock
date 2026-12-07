@@ -12,7 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 which="${1:-all}"
-version=$(sed -n 's:.*<Version>\([0-9]*\.[0-9]*\).*</Version>.*:\1:p' BarDock.csproj)
+# 0.13.0 is named 0.13; a fix release such as 0.13.1 keeps its third number.
+version=$(sed -n 's:.*<Version>\([0-9.]*\)</Version>.*:\1:p' BarDock.csproj | sed 's:^\([0-9]*\.[0-9]*\)\.0$:\1:')
 mkdir -p dist
 
 zip_it() { # zip_it <publish dir> <zip name>
