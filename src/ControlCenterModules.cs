@@ -74,8 +74,12 @@ internal static class ControlCenterModules
     /// <summary>The widths a tile comes in: switches small or medium, the sliders and Now playing medium to full.</summary>
     public static int[] Widths(string id) => id is "display" or "sound" or "media" ? new[] { 2, 3, 4 } : new[] { 1, 2 };
 
-    /// <summary>How tall a tile can be at a width: only Now playing grows taller.</summary>
-    public static int MaxRows(string id, int cols) => id != "media" ? 1 : cols >= 4 ? 3 : 2;
+    /// <summary>The tiles that switch something on or off.</summary>
+    public static bool IsSwitch(string id) => id is "wifi" or "bluetooth" or "airplane" or "dnd" or "dark" or "night" or "power";
+
+    /// <summary>How tall a tile can be at a width: Now playing up to 3 rows, a switch 2 rows at M (2×2).</summary>
+    public static int MaxRows(string id, int cols) =>
+        id == "media" ? (cols >= 4 ? 3 : 2) : IsSwitch(id) && cols == 2 ? 2 : 1;
 
     public static Size DefaultSize(string id) => id is "display" or "sound" or "media" ? new(4, 1) : new(2, 1);
 

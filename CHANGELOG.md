@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.1
+
+- **Switches can be 2×2 in the Control Center:** in Edit mode, pick M and
+  then Height 2 (or drag the tile's corner down) for a big tile with the
+  name and status underneath. Wi-Fi and Bluetooth keep an arrow at the top
+  right for their lists; click anywhere else on the tile to switch.
+
 ## 0.15
 
 - **Control Center Edit mode:** the Control Center is now a grid of tiles

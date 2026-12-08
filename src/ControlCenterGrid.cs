@@ -503,7 +503,7 @@ internal sealed partial class ControlCenter
         return box;
     }
 
-    /// <summary>The picked tile's sizes (and, for Now playing, its height); unpicked, how Edit mode works.</summary>
+    /// <summary>The picked tile's sizes (and, where it can be taller, its height); unpicked, how Edit mode works.</summary>
     private FrameworkElement SizeStrip()
     {
         var s = _hub.Settings;
@@ -528,11 +528,12 @@ internal sealed partial class ControlCenter
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         row.Children.Add(name);
         strip.Children.Add(row);
-        if (id == "media")
+        int tallest = widths.Max(c => M.MaxRows(id, c));
+        if (tallest > 1)
         {
             int max = M.MaxRows(id, z.Cols);
             var hrow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 6, 0, 0) };
-            var heights = Segments(new[] { 1, 2, 3 }, r => r.ToString(), r => r == z.Rows, r => r <= max,
+            var heights = Segments(Enumerable.Range(1, tallest).ToArray(), r => r.ToString(), r => r == z.Rows, r => r <= max,
                 r => Resize(id, new TileSize(z.Cols, r)), "Height");
             DockPanel.SetDock(heights, System.Windows.Controls.Dock.Right);
             hrow.Children.Add(heights);

@@ -115,7 +115,12 @@ internal sealed partial class ControlCenter
     private void MakeParts(bool grid)
     {
         bool lists = _hub.Settings.ControlCenterLists;
-        TileKind Size(string id, TileKind classic) => !grid ? classic : M.SizeOf(_hub.Settings, id).Cols == 1 ? TileKind.Icon : TileKind.Wide;
+        TileKind Size(string id, TileKind classic)
+        {
+            if (!grid) return classic;
+            var z = M.SizeOf(_hub.Settings, id);
+            return z.Cols == 1 ? TileKind.Icon : z.Rows > 1 ? TileKind.Big : TileKind.Wide;
+        }
         _wifi = new Tile(this, Size("wifi", TileKind.Row), "Wi-Fi", M.Find("wifi")!.Icon, null, ToggleWifi, lists ? OpenWifiList : null, "Show Wi-Fi networks");
         _bt = new Tile(this, Size("bluetooth", TileKind.Row), "Bluetooth", M.BluetoothIcon, null, ToggleBluetooth, lists ? OpenBluetoothList : null, "Show Bluetooth devices");
         _air = new Tile(this, Size("airplane", TileKind.Row), "Airplane mode", M.AirplaneIcon, null, ToggleAirplane);
@@ -783,7 +788,7 @@ internal sealed partial class ControlCenter
     /// <summary>Row: a round switch and its name, in the connectivity block. Wide: the same as a tile of its own.
     /// Small: a square tile that's coloured all over when on. Icon: the grid's one-column tile, just the switch's
     /// circle (its name shows on hover), coloured all over when on.</summary>
-    private enum TileKind { Row, Wide, Small, Icon }
+    private enum TileKind { Row, Wide, Small, Icon, Big }
 
     private sealed class Tile
     {
@@ -795,7 +800,7 @@ internal sealed partial class ControlCenter
         private readonly string _title;
         private readonly Border _surface;          // what's coloured: the circle, or the whole small tile
         private readonly Border? _tile;            // a wide tile's own background
-        private readonly Border? _more;            // a row's name, which opens its list
+        private readonly Border? _more;            // a row's name (a 2×2 tile's arrow), which opens its list
         private readonly Path _icon;
         private readonly Path? _iconFill;
         private readonly TextBlock _name;
@@ -809,7 +814,7 @@ internal sealed partial class ControlCenter
         public Tile(ControlCenter c, TileKind kind, string title, string icon, string? fill, Action click, Action? more = null, string? moreName = null)
         {
             _c = c; _kind = kind; _title = title;
-            double size = kind is TileKind.Small or TileKind.Icon ? 17 : 15;
+            double size = kind is TileKind.Small or TileKind.Icon ? 17 : kind == TileKind.Big ? 19 : 15;
             _icon = Icons.Line(icon, size, c._fg, 1.8);
             if (fill != null) _iconFill = Icons.Fill(fill, size, c._fg);
             var glyph = new Grid { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -851,6 +856,55 @@ internal sealed partial class ControlCenter
                 Click(_surface, click);
                 Ui.AutomationName(_surface, title);
                 Box = _surface;
+                return;
+            }
+
+            if (kind == TileKind.Big)
+            {
+                // 2×2: a big circle at the top, the name and status at the bottom, and for Wi-Fi and Bluetooth an
+                // arrow at the top right that opens the list. The rest of the tile switches. Only the circle lights.
+                _surface = new Border
+                {
+                    Width = 40, Height = 40, CornerRadius = new CornerRadius(20), Child = glyph,
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                };
+                _name = Ui.Text(title, c._fg, 13.5, FontWeights.SemiBold);
+                _name.TextTrimming = TextTrimming.CharacterEllipsis;
+                _status = Ui.Text("…", c._sub, 11.5);
+                _status.TextTrimming = TextTrimming.CharacterEllipsis;
+                var words = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+                words.Children.Add(_name);
+                words.Children.Add(_status);
+                var big = new Grid();
+                big.Children.Add(_surface);
+                big.Children.Add(words);
+                if (more != null)
+                {
+                    _chevron = Icons.Line(ChevronIcon, 11, c._fg, 2.4);
+                    _chevron.HorizontalAlignment = HorizontalAlignment.Center;
+                    _chevron.VerticalAlignment = VerticalAlignment.Center;
+                    _more = new Border
+                    {
+                        Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = c._circleOff, Child = _chevron,
+                        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Cursor = Cursors.Arrow,
+                        ToolTip = moreName,
+                    };
+                    _more.MouseEnter += (_, _) => _more.Background = c._circleOffHover;
+                    _more.MouseLeave += (_, _) => _more.Background = c._circleOff;
+                    Click(_more, more);
+                    Ui.AutomationName(_more, moreName);
+                    big.Children.Add(_more);
+                }
+                _tile = new Border
+                {
+                    CornerRadius = new CornerRadius(c._radius), Padding = new Thickness(12), Background = c._moduleBg, Child = big,
+                    Cursor = Cursors.Arrow,
+                };
+                _tile.MouseEnter += (_, _) => Paint();
+                _tile.MouseLeave += (_, _) => Paint();
+                Click(_tile, click);
+                Ui.AutomationName(_tile, title);
+                Box = _tile;
                 return;
             }
 
@@ -981,7 +1035,7 @@ internal sealed partial class ControlCenter
             }
             else
             {
-                bool hover = _more != null ? _surface.IsMouseOver : Box.IsMouseOver;
+                bool hover = _more != null && _kind != TileKind.Big ? _surface.IsMouseOver : Box.IsMouseOver;
                 _surface.Background = on ? (hover ? _c._onHover : _c._accent) : (hover ? _c._circleOffHover : _c._circleOff);
                 _icon.Stroke = on ? White : _c._fg;
                 if (_iconFill != null) _iconFill.Fill = on ? White : _c._fg;
