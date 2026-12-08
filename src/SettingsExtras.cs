@@ -38,6 +38,7 @@ internal sealed partial class SettingsWindow
         if (_s.ControlCenter)
         {
             Add(Toggle("Wi-Fi and Bluetooth lists", "Click Wi-Fi’s or Bluetooth’s name to see the networks and devices around, to connect or pair right there", _s.ControlCenterLists, on => _s.ControlCenterLists = on));
+            Add(Toggle("Edit mode", "Tiles in sizes of your choice, from one square to the full width; click Edit at the bottom of the card to move, resize or hide them. Off: the classic layout", _s.ControlCenterGrid, on => Change(() => _s.ControlCenterGrid = on)));
             Add(Indented(ControlCenterEditor()));
         }
         Add(Toggle("Battery card", "Click the battery for the charge, time left and Windows’ power mode; off opens Windows’ battery settings", _s.BatteryCard, on => _s.BatteryCard = on));

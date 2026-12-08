@@ -62,5 +62,37 @@ internal static class ControlCenterModules
     public static List<string> Visible(Settings s) => Order(s).Where(id => Shown(s, id)).ToList();
 
     public static bool IsDefault(Settings s) =>
-        s.ControlCenterHidden.Count == 0 && Order(s).SequenceEqual(All.Select(m => m.Id));
+        s.ControlCenterHidden.Count == 0 && Order(s).SequenceEqual(All.Select(m => m.Id)) && s.ControlCenterSizes.Count == 0;
+
+    // ── tile sizes in the grid ──
+
+    /// <summary>A tile's size in the grid: columns (1 to 4) and rows.</summary>
+    public readonly record struct Size(int Cols, int Rows);
+
+    public const int Columns = 4;
+
+    /// <summary>The widths a tile comes in: switches small or medium, the sliders and Now playing medium to full.</summary>
+    public static int[] Widths(string id) => id is "display" or "sound" or "media" ? new[] { 2, 3, 4 } : new[] { 1, 2 };
+
+    /// <summary>How tall a tile can be at a width: only Now playing grows taller.</summary>
+    public static int MaxRows(string id, int cols) => id != "media" ? 1 : cols >= 4 ? 3 : 2;
+
+    public static Size DefaultSize(string id) => id is "display" or "sound" or "media" ? new(4, 1) : new(2, 1);
+
+    public static Size SizeOf(Settings s, string id)
+    {
+        if (s.ControlCenterSizes.TryGetValue(id, out var v) && v.Split('x') is [var a, var b]
+            && int.TryParse(a, out int c) && int.TryParse(b, out int r) && Widths(id).Contains(c))
+            return new(c, Math.Clamp(r, 1, MaxRows(id, c)));
+        return DefaultSize(id);
+    }
+
+    public static void SetSize(Settings s, string id, Size z)
+    {
+        if (z == DefaultSize(id)) s.ControlCenterSizes.Remove(id);
+        else s.ControlCenterSizes[id] = $"{z.Cols}x{z.Rows}";
+    }
+
+    /// <summary>S, M, L or XL, as Edit mode names the widths.</summary>
+    public static string WidthName(int cols) => cols switch { 1 => "S", 2 => "M", 3 => "L", _ => "XL" };
 }

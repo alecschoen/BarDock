@@ -19,7 +19,9 @@ internal sealed partial class SettingsWindow
     {
         var box = new StackPanel();
         box.Children.Add(Ui.Text("Modules", _fg, 13));
-        var note = Ui.Text("Drag to change the order; switch off what you don’t use. Half-width modules pair up side by side.", _sub, 11.5);
+        var note = Ui.Text(_s.ControlCenterGrid
+            ? "Drag to change the order; switch off what you don’t use. Sizes are picked in the card: click Edit at its bottom."
+            : "Drag to change the order; switch off what you don’t use. Half-width modules pair up side by side.", _sub, 11.5);
         note.TextWrapping = TextWrapping.Wrap;
         note.Margin = new Thickness(0, 2, 0, 8);
         box.Children.Add(note);
@@ -32,6 +34,7 @@ internal sealed partial class SettingsWindow
             {
                 _s.ControlCenterOrder = null;
                 _s.ControlCenterHidden.Clear();
+                _s.ControlCenterSizes.Clear();
             }));
             reset.HorizontalAlignment = HorizontalAlignment.Left;
             reset.Margin = new Thickness(0, 6, 0, 0);

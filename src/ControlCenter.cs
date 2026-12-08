@@ -47,12 +47,13 @@ internal sealed partial class ControlCenter
     private readonly double _radius;
     private readonly HashSet<string> _shown;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly Tile _wifi, _bt, _air, _dnd, _dark, _night, _power;
-    private readonly Slider _display, _sound;
+    // Made again when the grid is rebuilt (Edit mode), so not readonly.
+    private Tile _wifi = null!, _bt = null!, _air = null!, _dnd = null!, _dark = null!, _night = null!, _power = null!;
+    private Slider _display = null!, _sound = null!;
     private FrameworkElement? _displayBox;
-    private readonly TextBlock _outputName;
-    private readonly Path _outputChevron;
-    private readonly StackPanel _outputList = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(-4, 6, -4, 0) };
+    private TextBlock _outputName = null!;
+    private Path _outputChevron = null!;
+    private StackPanel _outputList = null!;
     private readonly StackPanel _main = new() { Margin = new Thickness(5) };
     private readonly Border _page = new() { Visibility = Visibility.Collapsed };
     private bool _closed, _busy, _firstRead = true;
@@ -72,43 +73,34 @@ internal sealed partial class ControlCenter
         _circleOffHover = Theme.Brush(Theme.WithAlpha(_t.Fg, dark ? 0.22 : 0.15));
         _radius = Math.Max(8, _t.CardRadius - 4);
         _m = new GlassMenu(_t, blur, Width);
+        _blur = blur;
         var s = hub.Settings;
-        bool lists = s.ControlCenterLists;
+        _grid = s.ControlCenterGrid;
+        _hasBattery = SystemStatus.Battery() != null;
 
         // Every switch exists (the lists and the bar's icons lean on Wi-Fi and Bluetooth); only the shown ones are placed.
-        _wifi = new Tile(this, TileKind.Row, "Wi-Fi", M.Find("wifi")!.Icon, null, ToggleWifi, lists ? OpenWifiList : null, "Show Wi-Fi networks");
-        _bt = new Tile(this, TileKind.Row, "Bluetooth", M.BluetoothIcon, null, ToggleBluetooth, lists ? OpenBluetoothList : null, "Show Bluetooth devices");
-        _air = new Tile(this, TileKind.Row, "Airplane mode", M.AirplaneIcon, null, ToggleAirplane);
-        _dnd = new Tile(this, TileKind.Wide, "Do not disturb", M.MoonIcon, null, ToggleDnd);
-        _power = new Tile(this, TileKind.Wide, "Low power mode", M.LowPowerIcon, null, ToggleLowPower);
-        _dark = new Tile(this, TileKind.Small, "Dark mode", M.ContrastIcon, M.ContrastFill, ToggleDark);
-        _night = new Tile(this, TileKind.Small, "Night light", M.NightIcon, null, ToggleNight);
-        _display = new Slider(this, M.SunIcon, v => { _brightSetAt = DateTime.Now; _lastBright = v; DisplayBrightness.Set(v); });
-        _sound = new Slider(this, Icons.VolumeLoud, SetVolume);
-        _outputName = Ui.Text("…", _sub, 11);
-        _outputName.TextTrimming = TextTrimming.CharacterEllipsis;
-        _outputName.MaxWidth = 170;
-        _outputChevron = Icons.Line(ChevronDownIcon, 10, _sub, 2.4);
-        _outputChevron.RenderTransformOrigin = new Point(0.5, 0.5);
-        _outputChevron.RenderTransform = new RotateTransform(0);
-        _outputChevron.Margin = new Thickness(5, 1, 0, 0);
-
+        MakeParts(_grid);
         var ids = M.Visible(s);
         // A desktop PC has no battery to show.
-        if (SystemStatus.Battery() == null) ids.Remove("battery");
+        if (!_hasBattery) ids.Remove("battery");
         _shown = ids.ToHashSet();
-        Lay(ids);
+        if (_grid) LayGrid();
+        else Lay(ids);
 
         _m.AddContent(_main);
         _m.AddContent(_page);
 
         ShowLast();
-        if (_shown.Contains("media")) { _hub.Media.Changed += ShowMedia; ShowMedia(); }
+        // Always listened to in the grid: Edit mode can bring Now playing back while the card is open.
+        if (_grid || _shown.Contains("media")) { _hub.Media.Changed += ShowMedia; ShowMedia(); }
         _timer.Tick += (_, _) => Refresh();
+        _mediaTimer.Tick += (_, _) => ShowProgress();
         _m.Closed += (_, _) =>
         {
             _closed = true;
             _timer.Stop();
+            _mediaTimer.Stop();
+            if (_editing) _hub.Settings.Save();
             _hub.Media.Changed -= ShowMedia;
             LeavePage();
             if (Open_ == this) Open_ = null;
@@ -119,11 +111,37 @@ internal sealed partial class ControlCenter
 
     public event Action? Closed;
 
+    /// <summary>Make the switches, sliders and the sound output's chip, as tiles in the grid or as the classic layout's parts.</summary>
+    private void MakeParts(bool grid)
+    {
+        bool lists = _hub.Settings.ControlCenterLists;
+        TileKind Size(string id, TileKind classic) => !grid ? classic : M.SizeOf(_hub.Settings, id).Cols == 1 ? TileKind.Icon : TileKind.Wide;
+        _wifi = new Tile(this, Size("wifi", TileKind.Row), "Wi-Fi", M.Find("wifi")!.Icon, null, ToggleWifi, lists ? OpenWifiList : null, "Show Wi-Fi networks");
+        _bt = new Tile(this, Size("bluetooth", TileKind.Row), "Bluetooth", M.BluetoothIcon, null, ToggleBluetooth, lists ? OpenBluetoothList : null, "Show Bluetooth devices");
+        _air = new Tile(this, Size("airplane", TileKind.Row), "Airplane mode", M.AirplaneIcon, null, ToggleAirplane);
+        _dnd = new Tile(this, Size("dnd", TileKind.Wide), "Do not disturb", M.MoonIcon, null, ToggleDnd);
+        _power = new Tile(this, Size("power", TileKind.Wide), "Low power mode", M.LowPowerIcon, null, ToggleLowPower);
+        _dark = new Tile(this, Size("dark", TileKind.Small), "Dark mode", M.ContrastIcon, M.ContrastFill, ToggleDark);
+        _night = new Tile(this, Size("night", TileKind.Small), "Night light", M.NightIcon, null, ToggleNight);
+        _display = new Slider(this, M.SunIcon, v => { _brightSetAt = DateTime.Now; _lastBright = v; DisplayBrightness.Set(v); });
+        _sound = new Slider(this, Icons.VolumeLoud, SetVolume);
+        _outputName = Ui.Text("…", _sub, 11);
+        _outputName.TextTrimming = TextTrimming.CharacterEllipsis;
+        _outputName.MaxWidth = 170;
+        _outputChevron = Icons.Line(ChevronDownIcon, 10, _sub, 2.4);
+        _outputChevron.RenderTransformOrigin = new Point(0.5, 0.5);
+        _outputChevron.RenderTransform = new RotateTransform(0);
+        _outputChevron.Margin = new Thickness(5, 1, 0, 0);
+        _outputList = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(-4, 6, -4, 0) };
+        _outputsKey = "";
+    }
+
     /// <summary>Open the card under the bar, its right edge at <paramref name="rightPx"/> (screen pixels).</summary>
     /// <param name="wifiList">Open on the Wi-Fi networks (the bar's network icon), when the lists are on.</param>
     public static GlassMenu Show(Hub hub, bool blur, int rightPx, int topPx, double scale, bool wifiList = false)
     {
         var c = new ControlCenter(hub, blur);
+        c._scale = scale;
         Open_ = c;
         c._m.Open(rightPx, topPx, above: false, scale, alignRight: true);
         c._timer.Start();
@@ -308,8 +326,9 @@ internal sealed partial class ControlCenter
         return b;
     }
 
-    private FrameworkElement SoundModule()
+    private FrameworkElement SoundModule(double nameMax = 170, bool grid = false)
     {
+        _outputName.MaxWidth = nameMax;
         var chipRow = new StackPanel { Orientation = Orientation.Horizontal };
         chipRow.Children.Add(_outputName);
         chipRow.Children.Add(_outputChevron);
@@ -317,7 +336,7 @@ internal sealed partial class ControlCenter
         var hover = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.17));
         var chip = new Border
         {
-            CornerRadius = new CornerRadius(10), Background = normal, Padding = new Thickness(8, 3, 7, 3), Child = chipRow,
+            CornerRadius = new CornerRadius(10), Background = normal, Padding = grid ? new Thickness(8, 2, 7, 2) : new Thickness(8, 3, 7, 3), Child = chipRow,
             Cursor = Cursors.Arrow, VerticalAlignment = VerticalAlignment.Center,
         };
         chip.MouseEnter += (_, _) => chip.Background = hover;
@@ -331,12 +350,12 @@ internal sealed partial class ControlCenter
         title.VerticalAlignment = VerticalAlignment.Center;
         head.Children.Add(title);
 
-        var sp = new StackPanel();
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         sp.Children.Add(head);
-        _sound.Track.Margin = new Thickness(0, 8, 0, 0);
+        _sound.Track.Margin = new Thickness(0, grid ? 6 : 8, 0, 0);
         sp.Children.Add(_sound.Track);
         sp.Children.Add(_outputList);
-        return Module(sp, new Thickness(12, 10, 12, 12));
+        return Module(sp, grid ? new Thickness(12, 8, 12, 8) : new Thickness(12, 10, 12, 12));
     }
 
     // ── now playing ──
@@ -370,16 +389,18 @@ internal sealed partial class ControlCenter
         return Module(g, new Thickness(10));
     }
 
-    private Border RoundButton(UIElement icon, string name, Action act)
+    private Border RoundButton(UIElement icon, string name, Action act, double size = 30, Brush? fill = null)
     {
         if (icon is FrameworkElement fe) { fe.HorizontalAlignment = HorizontalAlignment.Center; fe.VerticalAlignment = VerticalAlignment.Center; }
+        var normal = fill ?? Brushes.Transparent;
         var b = new Border
         {
-            Width = 30, Height = 30, CornerRadius = new CornerRadius(15), Background = Brushes.Transparent, Child = icon,
+            Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = normal, Child = icon,
             Cursor = Cursors.Arrow, VerticalAlignment = VerticalAlignment.Center,
         };
-        b.MouseEnter += (_, _) => b.Background = _hoverBg;
-        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        // A filled button (the big pause) dims a little under the pointer instead.
+        b.MouseEnter += (_, _) => { if (fill == null) b.Background = _hoverBg; else b.Opacity = 0.85; };
+        b.MouseLeave += (_, _) => { if (fill == null) b.Background = normal; else b.Opacity = 1; };
         Click(b, act);
         Ui.AutomationName(b, name);
         return b;
@@ -390,26 +411,40 @@ internal sealed partial class ControlCenter
         if (_closed || _cover == null) return;
         var w = _hub.Media;
         bool has = w.HasMedia;
-        _mediaTitle!.Text = has && !string.IsNullOrWhiteSpace(w.Title) ? w.Title : "Not playing";
-        _mediaArtist!.Text = has ? w.Artist : "";
-        _mediaArtist.Visibility = string.IsNullOrEmpty(_mediaArtist.Text) ? Visibility.Collapsed : Visibility.Visible;
+        string title = has && !string.IsNullOrWhiteSpace(w.Title) ? w.Title : "Not playing", artist = has ? w.Artist : "";
+        if (_mediaTitle != null) _mediaTitle.Text = title;
+        if (_mTitle != null) _mTitle.Text = title;
+        if (_mediaArtist != null)
+        {
+            _mediaArtist.Text = artist;
+            _mediaArtist.Visibility = string.IsNullOrEmpty(artist) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (_mArtist != null)
+        {
+            _mArtist.Text = artist;
+            _mArtist.Visibility = string.IsNullOrEmpty(artist) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        ShowSource();
+        ShowProgress();
         var cover = has ? w.Cover : null;
         Ui.SetImage(_cover, cover, _coverBg!);
         if (cover == null)
         {
-            var note = Icons.Line(Icons.Music, 18, _sub, 1.8);
+            var note = Icons.Line(Icons.Music, Math.Max(18, Math.Round(_cover.Width * 0.36)), _sub, 1.8);
             note.HorizontalAlignment = HorizontalAlignment.Center;
             note.VerticalAlignment = VerticalAlignment.Center;
             _cover.Child = note;
         }
         else _cover.Child = null;
-        var play = Icons.Fill(has && w.IsPlaying ? Icons.Pause : Icons.Play, 16, _fg);
+        if (_playBtn == null) return;
+        var play = Icons.Fill(has && w.IsPlaying ? Icons.Pause : Icons.Play, _playSize, _playFg ?? _fg);
         play.HorizontalAlignment = HorizontalAlignment.Center;
         play.VerticalAlignment = VerticalAlignment.Center;
-        _playBtn!.Child = play;
+        _playBtn.Child = play;
         Ui.AutomationName(_playBtn, has && w.IsPlaying ? "Pause" : "Play");
-        foreach (var b in new[] { _playBtn, _nextBtn! })
+        foreach (var b in new[] { _playBtn, _nextBtn, _prevBtn })
         {
+            if (b == null) continue;
             b.Opacity = has ? 1 : 0.35;
             b.IsHitTestVisible = has;
         }
@@ -542,7 +577,7 @@ internal sealed partial class ControlCenter
                     _display.Value = b;
                     _lastBright = b;
                 }
-                var vis = hasDisplay ? Visibility.Visible : Visibility.Collapsed;
+                var vis = hasDisplay || _editing ? Visibility.Visible : Visibility.Collapsed;
                 if (_displayBox.Visibility != vis) { _displayBox.Visibility = vis; _m.Relayout(); }
             }
 
@@ -695,6 +730,7 @@ internal sealed partial class ControlCenter
         var current = list.FirstOrDefault(d => d.Id == def);
         _outputName.Text = current?.Name ?? (_firstRead ? "…" : "None");
         _outputName.ToolTip = current?.Name;
+        ShowSource();
         string key = def + "|" + string.Join("|", list.Select(d => d.Id + "=" + d.Name));
         if (key == _outputsKey) return;
         _outputsKey = key;
@@ -745,8 +781,9 @@ internal sealed partial class ControlCenter
     // ───────────────────────── one switch ─────────────────────────
 
     /// <summary>Row: a round switch and its name, in the connectivity block. Wide: the same as a tile of its own.
-    /// Small: a square tile that's coloured all over when on.</summary>
-    private enum TileKind { Row, Wide, Small }
+    /// Small: a square tile that's coloured all over when on. Icon: the grid's one-column tile, just the switch's
+    /// circle (its name shows on hover), coloured all over when on.</summary>
+    private enum TileKind { Row, Wide, Small, Icon }
 
     private sealed class Tile
     {
@@ -764,18 +801,37 @@ internal sealed partial class ControlCenter
         private readonly TextBlock _name;
         private readonly TextBlock? _status;
         private readonly Path? _chevron;
+        private readonly Border? _circle;          // an Icon tile's circle
         private bool _held;
         private static readonly Brush White = Brushes.White;
+        private static readonly Brush OnCircle = Theme.Brush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
 
         public Tile(ControlCenter c, TileKind kind, string title, string icon, string? fill, Action click, Action? more = null, string? moreName = null)
         {
             _c = c; _kind = kind; _title = title;
-            double size = kind == TileKind.Small ? 17 : 15;
+            double size = kind is TileKind.Small or TileKind.Icon ? 17 : 15;
             _icon = Icons.Line(icon, size, c._fg, 1.8);
             if (fill != null) _iconFill = Icons.Fill(fill, size, c._fg);
             var glyph = new Grid { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             glyph.Children.Add(_icon);
             if (_iconFill != null) glyph.Children.Add(_iconFill);
+
+            if (kind == TileKind.Icon)
+            {
+                _circle = new Border
+                {
+                    Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Child = glyph,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                };
+                _name = Ui.Text(title, c._fg, 11);
+                _surface = new Border { CornerRadius = new CornerRadius(c._radius), Padding = new Thickness(6), Child = _circle, Cursor = Cursors.Arrow };
+                _surface.MouseEnter += (_, _) => Paint();
+                _surface.MouseLeave += (_, _) => Paint();
+                Click(_surface, click);
+                Ui.AutomationName(_surface, title);
+                Box = _surface;
+                return;
+            }
 
             if (kind == TileKind.Small)
             {
@@ -816,7 +872,7 @@ internal sealed partial class ControlCenter
             g.ColumnDefinitions.Add(new ColumnDefinition());
             g.Children.Add(_surface);
 
-            if (kind == TileKind.Row && more != null)
+            if (kind is TileKind.Row or TileKind.Wide && more != null)
             {
                 // The circle switches; the name opens the list, with an arrow to say so.
                 _chevron = Icons.Line(ChevronIcon, 10, c._sub, 2.4);
@@ -841,7 +897,18 @@ internal sealed partial class ControlCenter
                 _surface.MouseLeave += (_, _) => Paint();
                 Click(_surface, click);
                 Ui.AutomationName(_surface, title);
-                Box = g;
+                if (kind == TileKind.Row) { Box = g; return; }
+                // A tile of its own in the grid: the circle switches, the name opens the list, the rest switches too.
+                _tile = new Border
+                {
+                    CornerRadius = new CornerRadius(c._radius), Padding = new Thickness(8, 8, 6, 8), Background = c._moduleBg, Child = g,
+                    Cursor = Cursors.Arrow,
+                };
+                g.VerticalAlignment = VerticalAlignment.Center;
+                _tile.MouseEnter += (_, _) => Paint();
+                _tile.MouseLeave += (_, _) => Paint();
+                Click(_tile, click);
+                Box = _tile;
                 return;
             }
 
@@ -887,8 +954,8 @@ internal sealed partial class ControlCenter
         {
             State = s;
             if (_status != null) _status.Text = status;
-            var target = _kind == TileKind.Small ? _surface : (FrameworkElement)(_tile ?? (_more != null ? _surface : Box));
-            target.ToolTip = s == SwitchState.Unavailable ? "Open Settings" : _kind == TileKind.Small ? $"{_title}: {status}" : null;
+            var target = _kind is TileKind.Small or TileKind.Icon ? _surface : (FrameworkElement)(_tile ?? (_more != null ? _surface : Box));
+            target.ToolTip = s == SwitchState.Unavailable ? $"{_title}: open Settings" : _kind is TileKind.Small or TileKind.Icon ? $"{_title}: {status}" : null;
             System.Windows.Automation.AutomationProperties.SetItemStatus(target, s == SwitchState.On ? "on" : status);
             Paint();
         }
@@ -896,7 +963,15 @@ internal sealed partial class ControlCenter
         private void Paint()
         {
             bool on = State == SwitchState.On;
-            if (_kind == TileKind.Small)
+            if (_kind == TileKind.Icon)
+            {
+                bool hover = _surface.IsMouseOver;
+                _surface.Background = on ? (hover ? _c._onHover : _c._accent) : (hover ? _c._moduleHover : _c._moduleBg);
+                _circle!.Background = on ? OnCircle : _c._circleOff;
+                _icon.Stroke = on ? White : _c._fg;
+                if (_iconFill != null) _iconFill.Fill = on ? White : _c._fg;
+            }
+            else if (_kind == TileKind.Small)
             {
                 bool hover = _surface.IsMouseOver;
                 _surface.Background = on ? (hover ? _c._onHover : _c._accent) : (hover ? _c._moduleHover : _c._moduleBg);

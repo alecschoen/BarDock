@@ -370,7 +370,7 @@ internal sealed class GlassMenu : Window
     {
         var parent = _parent;
         CloseMenu();
-        parent?.CloseMenu(); // choosing something is the end of it: the card behind goes too
+        if (!KeepsParent) parent?.CloseMenu(); // choosing something is the end of it: the card behind goes too
         Dispatcher.BeginInvoke(new Action(() =>
         {
             try { act(); } catch (Exception ex) { Log.Write("menu: " + ex.Message); }
@@ -475,6 +475,10 @@ internal sealed class GlassMenu : Window
     /// <summary>A card that appears on its own (the update offer): it doesn't take the keyboard from the app
     /// you're in, and clicking anywhere else puts it away.</summary>
     public bool Quiet { get; init; }
+
+    /// <summary>A submenu whose choices act on the card it opened over (the Control Center's tile menu): picking one
+    /// leaves that card open.</summary>
+    public bool KeepsParent { get; init; }
 
     /// <summary>Put things in the menu that aren't rows (the Background apps card uses this).</summary>
     public void AddContent(UIElement e) => _list.Children.Add(e);

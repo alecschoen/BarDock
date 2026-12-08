@@ -113,6 +113,11 @@ internal sealed class Settings
     public List<string>? ControlCenterOrder { get; set; }
     /// <summary>The Control Center's modules switched off.</summary>
     public List<string> ControlCenterHidden { get; set; } = new();
+    /// <summary>The Control Center as a grid of tiles in sizes of your choice, with an Edit mode in the card itself
+    /// (off: the classic layout).</summary>
+    public bool ControlCenterGrid { get; set; } = true;
+    /// <summary>Tiles not at their default size: id to "columns x rows", e.g. "1x1" or "4x2".</summary>
+    public Dictionary<string, string> ControlCenterSizes { get; set; } = new();
     /// <summary>CPU, memory and network speed in the bar.</summary>
     public bool SystemMonitor { get; set; } = false;
     /// <summary>A running 3D print shows in the clock island.</summary>

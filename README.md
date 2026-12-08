@@ -167,10 +167,10 @@ and costing nothing while off:
   starts an app as administrator); a battery card with the time left and
   Windows' power mode; a calendar from the
   clock (with events from calendar links you add); weather; a Control Center
-  card of modules you can reorder or switch off (Wi-Fi, Bluetooth, Airplane
-  mode, Do not disturb, Low power mode, dark mode, night light, brightness,
-  sound and its output, what's playing, the battery), with lists of Wi-Fi networks and
-  Bluetooth devices to join or pair; BarDock's
+  card of tiles (Wi-Fi, Bluetooth, Airplane mode, Do not disturb, Low power
+  mode, dark mode, night light, brightness, sound and its output, what's
+  playing, the battery) that you move, resize and hide in its own Edit mode,
+  with lists of Wi-Fi networks and Bluetooth devices to join or pair; BarDock's
   own Start menu, and a launcher on the Windows key;
   CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
   Klipper, OctoPrint); File Explorer buttons; window tabs; an app menu; a
@@ -378,7 +378,9 @@ src/
   CalendarCard.cs, CalendarFeed.cs       the calendar and calendar links
   Weather.cs, WeatherCard.cs             Open-Meteo forecast and its card
   ControlCenter.cs, SystemControls.cs    Control Center and what it switches
-  ControlCenterModules.cs   its modules, their order and which are shown
+  ControlCenterModules.cs   its modules, their order, sizes and which are shown
+  ControlCenterGrid.cs      its grid of tiles and Edit mode
+  TileGrid.cs, Marquee.cs   the grid's layout, and titles that scroll
   SettingsControlCenter.cs  the module list in Settings
   QuickToggles.cs           Airplane mode and Do not disturb
   PowerMode.cs, BatteryCard.cs           Windows' power mode, the battery card

@@ -19,7 +19,7 @@ internal sealed record Feature(
 /// </summary>
 internal static class Features
 {
-    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13), V014 = new(0, 14);
+    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13), V014 = new(0, 14), V015 = new(0, 15);
 
     private static App A => App.Current_;
     private static Hub? H => A.HubRef;
@@ -28,6 +28,8 @@ internal static class Features
 
     public static readonly Feature[] All =
     {
+        new("Control Center Edit mode", "Tiles in sizes of your choice, Now playing up to 3 rows tall; click Edit at the bottom of the card to move, resize or hide them", V015, V015,
+            s => s.ControlCenterGrid, (s, on) => s.ControlCenterGrid = on, () => { }),
         new("Battery card", "Click the battery in the bar for the charge, time left and Windows’ power mode", V014, V014,
             s => s.BatteryCard, (s, on) => s.BatteryCard = on, () => { }),
         new("Low power mode", "A Control Center tile that switches Windows to best power efficiency, and back", V014, V014,

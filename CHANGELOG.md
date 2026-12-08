@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.15
+
+- **Control Center Edit mode:** the Control Center is now a grid of tiles
+  you arrange in the card itself. Click **Edit** at the bottom of the card
+  (or right-click a tile) to drag tiles around, hide them with −, bring
+  them back from the Hidden tray, and pick a tile's size: S (one square,
+  just the icon), M, L or XL (the full width). Click a tile for its size
+  buttons, or drag its corner. Reset puts everything back.
+- Wi-Fi, Bluetooth and Airplane mode are tiles of their own now, so they
+  can sit anywhere.
+- **Now playing in more sizes:** 2 wide with the art and previous, pause
+  and next; 3 wide adds the title and artist; full width has all of them.
+  It can also be 2 or 3 rows tall, with bigger art, how far along the song
+  is (click the bar to jump, where the app allows it) and, at 3 rows, which
+  app is playing and where the sound goes.
+- Titles and artists too long for their tile fade at the edge and scroll
+  by every few seconds, like on a Mac (they stay still if Windows is set to
+  show fewer animations).
+- Prefer the classic layout? Switch Edit mode off in Settings › Top bar ›
+  Control Center; your order and hidden modules carry over either way.
+
 ## 0.14.1
 
 - **Opening a folder in the dock no longer freezes the dock.** After the
