@@ -69,9 +69,22 @@ internal sealed class TaskSignals : IDisposable
 
     private void OnProp(object? s, PropertyChangedEventArgs e)
     {
-        if (s is ApplicationWindow w && e.PropertyName is "OverlayIcon" or "ProgressState" or "ProgressValue" or "State")
+        if (s is not ApplicationWindow w) return;
+        // When an app sets or clears its badge, so a badge that seems to linger can be checked against the time.
+        if (e.PropertyName == "OverlayIcon") Log.Write($"badge {(w.OverlayIcon != null ? "set" : "cleared")} by {AppName(w)}");
+        else if (e.PropertyName == "OverlayIconDescription" && !string.IsNullOrEmpty(w.OverlayIconDescription))
+            Log.Write($"badge text from {AppName(w)}: {Short(w.OverlayIconDescription)}");
+        if (e.PropertyName is "OverlayIcon" or "ProgressState" or "ProgressValue" or "State")
             Changed?.Invoke(w.Handle);
     }
+
+    private static string AppName(ApplicationWindow w)
+    {
+        try { return System.IO.Path.GetFileNameWithoutExtension(w.WinFileName) is { Length: > 0 } n ? n : "an app"; }
+        catch { return "an app"; }
+    }
+
+    private static string Short(string s) => s.Length <= 80 ? s : s[..80] + "…";
 
     public ImageSource? Badge(IntPtr hwnd) => _byHwnd.TryGetValue(hwnd, out var w) ? w.OverlayIcon : null;
 

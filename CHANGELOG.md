@@ -6,6 +6,9 @@
   PC had been on for a while, the first folder opened could hang for a few
   seconds while Windows found its files' icons. Icons now load in the
   background and appear as they come; search's icons too.
+- BarDock's log notes when an app sets or clears its dock badge, to check
+  a badge that seems to stay too long (Teams only clears its own once it
+  has caught up that a message was read).
 
 ## 0.14
 
