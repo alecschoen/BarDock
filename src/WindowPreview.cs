@@ -167,7 +167,8 @@ internal sealed class WindowPreview : Window
         if (first)
         {
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
+            if (Motion.Current == Motion.Level.Off) _root.Opacity = 1;
+            else _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
         }
     }
 

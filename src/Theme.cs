@@ -141,6 +141,20 @@ internal static class Icons
         };
     }
 
+    /// <summary>A line icon with filled parts (dots, a strip): <paramref name="stroke"/> is drawn as lines,
+    /// <paramref name="fill"/> filled, both in <paramref name="brush"/>.</summary>
+    public static UIElement Outline(string stroke, string? fill, double size, Brush brush, double thickness = 1.6)
+    {
+        var g = new Grid { Width = size, Height = size };
+        g.Children.Add(Line(stroke, size, brush, thickness));
+        if (fill != null) g.Children.Add(Fill(fill, size, brush));
+        return g;
+    }
+
+    /// <summary>A circle as path data, for icon drawings.</summary>
+    public static string Dot(double cx, double cy, double r) =>
+        FormattableString.Invariant($"M{cx - r} {cy}a{r} {r} 0 1 0 {2 * r} 0a{r} {r} 0 1 0 {-2 * r} 0");
+
     /// <summary>A filled icon.</summary>
     public static Path Fill(string data, double size, Brush fill)
     {

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Shell;
 using static BarDock.Native;
@@ -46,14 +47,25 @@ internal sealed partial class SettingsWindow : Window
         _open.Activate();
     }
 
-    private static readonly (string Id, string Name, string Blurb, string Icon)[] Sections =
+    // The sidebar's outline icons (24×24): lines, and the parts drawn filled.
+    private const string FrameIcon = "M5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11A2.5 2.5 0 0 1 5.5 4z";
+    private static readonly string GearIcon =
+        "M10.02 5.08L10.55 2.31L13.45 2.31L13.98 5.08L15.49 5.70L17.83 4.12L19.88 6.17L18.30 8.51L18.92 10.02L21.69 10.55L21.69 13.45L18.92 13.98" +
+        "L18.30 15.49L19.88 17.83L17.83 19.88L15.49 18.30L13.98 18.92L13.45 21.69L10.55 21.69L10.02 18.92L8.51 18.30L6.17 19.88L4.12 17.83L5.70 15.49" +
+        "L5.08 13.98L2.31 13.45L2.31 10.55L5.08 10.02L5.70 8.51L4.12 6.17L6.17 4.12L8.51 5.70Z" + Icons.Dot(12, 12, 3.2);
+
+    private static readonly (string Id, string Name, string Blurb, string Icon, string? Fill)[] Sections =
     {
-        ("general", "General", "How BarDock starts and what it takes over from Windows.", "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4"),
-        ("look", "Appearance", "Colours and glass for the bar, the dock and their menus.", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 3v18"),
-        ("bar", "Top bar", "The strip across the top of the screen.", "M3 4h18v16H3zM3 9h18"),
-        ("dock", "Dock", "The row of apps along the bottom of the screen.", "M3 4h18v16H3zM6 15h12v2.5H6z"),
-        ("tray", "Background apps", "Tray icons, in the bar and in the Background apps card.", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"),
-        ("screens", "Screens & corners", "Which screens get the bar and the dock, and what the screen’s corners do.", "M3 5h12v9H3zM9 14v3M6 17h6M17 8h4v8h-4z"),
+        ("general", "General", "How BarDock starts and what it takes over from Windows.", GearIcon, null),
+        ("look", "Appearance", "Colours, glass and motion for the bar, the dock and their menus.",
+            "M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.8-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z",
+            Icons.Dot(7.5, 11, 1.2) + Icons.Dot(10, 7, 1.2) + Icons.Dot(14.5, 7, 1.2) + Icons.Dot(17.2, 10.6, 1.2)),
+        ("bar", "Top bar", "The strip across the top of the screen.", FrameIcon, "M5.5 4h13A2.5 2.5 0 0 1 21 6.5V9H3V6.5A2.5 2.5 0 0 1 5.5 4z"),
+        ("dock", "Dock", "The row of apps along the bottom of the screen.", FrameIcon, "M8.25 14h7.5a1.75 1.75 0 0 1 0 3.5h-7.5a1.75 1.75 0 0 1 0-3.5z"),
+        ("tray", "Background apps", "Tray icons, in the bar and in the Background apps card.",
+            "M8 8.5l4-4 4 4M3 13h18v4.5A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z", Icons.Dot(8, 16.5, 1) + Icons.Dot(12, 16.5, 1) + Icons.Dot(16, 16.5, 1)),
+        ("screens", "Screens & corners", "Which screens get the bar and the dock, and what the screen’s corners do.",
+            "M4.5 4h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 21h6M12 17v4M5.5 10V7h3M18.5 11v3h-3", null),
     };
 
     private static readonly (string Hex, string Name)[] Accents =
@@ -66,7 +78,18 @@ internal sealed partial class SettingsWindow : Window
     private readonly Theme _t;
     private readonly bool _dark;
     private readonly Brush _fg, _sub, _line, _group, _ctrl, _ctrlOn, _trackOff, _hover;
-    private string _section = "dock";
+    private string _section = "general";
+    private string? _shownSection;          // the section the body shows (it fades in when this changes)
+
+    // The sidebar: a pill that slides to the section you pick, under buttons made once.
+    private readonly Grid _navBox = new();
+    private readonly Border _pill = new();
+    private readonly TranslateTransform _pillMove = new();
+    private readonly List<(string Id, Border Box)> _navItems = new();
+    private const double NavStep = 38;      // a button's height and the gap under it
+    private readonly TextBlock _hint;
+    private readonly Grid _content = new();
+    private readonly bool _glass;
 
     private readonly StackPanel _nav = new();
     private readonly TextBlock _title;
@@ -96,7 +119,11 @@ internal sealed partial class SettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanMinimize;
-        Background = Theme.Brush(_dark ? Color.FromRgb(0x23, 0x23, 0x2D) : Color.FromRgb(0xF6, 0xF6, 0xFA));
+        // In glass: Windows' acrylic behind a tint the colour of BarDock's cards (Windows 11 22H2 and later).
+        _glass = _s.Blur && Environment.OSVersion.Version.Build >= 22621;
+        var solid = _dark ? Color.FromRgb(36, 36, 42) : Color.FromRgb(246, 246, 248);
+        Background = _glass ? Brushes.Transparent : Theme.Brush(solid);
+        _content.Background = _glass ? Theme.Brush(Color.FromArgb((byte)(_dark ? 184 : 204), solid.R, solid.G, solid.B)) : Brushes.Transparent;
         Foreground = _fg;
         FontFamily = Ui.Font;
         FontSize = 13;
@@ -104,7 +131,7 @@ internal sealed partial class SettingsWindow : Window
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = 0, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = new Thickness(0, 0, 0, 1),
+            CaptionHeight = 0, ResizeBorderThickness = new Thickness(0), GlassFrameThickness = _glass ? new Thickness(-1) : new Thickness(0, 0, 0, 1),
             UseAeroCaptionButtons = false,
         });
         SourceInitialized += (_, _) =>
@@ -112,6 +139,15 @@ internal sealed partial class SettingsWindow : Window
             var hwnd = new WindowInteropHelper(this).Handle;
             int round = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            // The fine edge of BarDock's cards, as the window's border.
+            int edge = _dark ? 0x403A3A : 0xDCD8D8; // COLORREF: 0x00BBGGRR
+            DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, ref edge, sizeof(int));
+            if (!_glass) return;
+            int dark = _dark ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, sizeof(int));
+            int acrylic = 3; // DWMSBT_TRANSIENTWINDOW
+            DwmSetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, ref acrylic, sizeof(int));
+            if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
         };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
 
@@ -125,7 +161,15 @@ internal sealed partial class SettingsWindow : Window
         var brand = Ui.Row(0, tile, names);
         brand.Margin = new Thickness(8, 4, 8, 16);
         side.Children.Add(brand);
-        side.Children.Add(_nav);
+        _pill.Height = 36;
+        _pill.CornerRadius = new CornerRadius(8);
+        _pill.VerticalAlignment = VerticalAlignment.Top;
+        _pill.Background = Theme.Brush(Theme.WithAlpha(Accent, _dark ? 0.32 : 0.18));
+        _pill.RenderTransform = _pillMove;
+        _pill.IsHitTestVisible = false;
+        _navBox.Children.Add(_pill);
+        _navBox.Children.Add(_nav);
+        side.Children.Add(_navBox);
         var sideBox = new Border
         {
             Width = 214, Child = side, Background = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.03)),
@@ -144,12 +188,18 @@ internal sealed partial class SettingsWindow : Window
         head.Children.Add(_title);
         head.MouseLeftButtonDown += DragWindow;
 
-        _preview.Height = 180;
-        _preview.CornerRadius = new CornerRadius(10);
-        _preview.Margin = new Thickness(28, 0, 28, 16);
+        _preview.Height = 200;
+        _preview.CornerRadius = new CornerRadius(12);
+        _preview.Margin = new Thickness(28, 0, 28, 0);
         _preview.Background = Theme.Brush(Color.FromRgb(0x34, 0x43, 0x5C));
         _preview.ClipToBounds = true;
         System.Windows.Automation.AutomationProperties.SetName(_preview, "Preview of the bar and dock");
+        _hint = Ui.Text("Click any part of the preview to open its settings. Hover the dock to try it out.", _sub, 11.5);
+        _hint.Margin = new Thickness(28, 7, 28, 14);
+        _hint.Visibility = Visibility.Collapsed;
+        var top = new StackPanel();
+        top.Children.Add(_preview);
+        top.Children.Add(_hint);
 
         _blurb = Ui.Text("", _sub, 12.5);
         _blurb.TextWrapping = TextWrapping.Wrap;
@@ -161,12 +211,12 @@ internal sealed partial class SettingsWindow : Window
 
         var main = new DockPanel();
         DockPanel.SetDock(head, System.Windows.Controls.Dock.Top);
-        DockPanel.SetDock(_preview, System.Windows.Controls.Dock.Top);
+        DockPanel.SetDock(top, System.Windows.Controls.Dock.Top);
         DockPanel.SetDock(_banner, System.Windows.Controls.Dock.Bottom);
         DockPanel.SetDock(_footer, System.Windows.Controls.Dock.Bottom);
         _footer.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
         main.Children.Add(head);
-        main.Children.Add(_preview);
+        main.Children.Add(top);
         main.Children.Add(_footer);
         main.Children.Add(_banner);
         main.Children.Add(_scroll);
@@ -177,9 +227,28 @@ internal sealed partial class SettingsWindow : Window
         Grid.SetColumn(main, 1);
         root.Children.Add(sideBox);
         root.Children.Add(main);
-        Content = root;
+        _content.Children.Add(root);
+        Content = _content;
 
         Render();
+        Loaded += (_, _) => OpenMotion();
+    }
+
+    /// <summary>The window settles in as it opens: a fade, and with Motion at Full a small grow.</summary>
+    private void OpenMotion()
+    {
+        var level = Motion.Current;
+        if (level == Motion.Level.Off) return;
+        _content.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(level == Motion.Level.Full ? 200 : 150))
+            { EasingFunction = new Motion.Curve(Motion.Ease) });
+        if (level != Motion.Level.Full) return;
+        var grow = new ScaleTransform(0.97, 0.97);
+        _content.RenderTransformOrigin = new Point(0.5, 0.5);
+        _content.RenderTransform = grow;
+        var a = new DoubleAnimation(0.97, 1, TimeSpan.FromMilliseconds(320)) { EasingFunction = new Motion.Curve(Motion.Grow) };
+        a.Completed += (_, _) => _content.RenderTransform = Transform.Identity;
+        grow.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+        grow.BeginAnimation(ScaleTransform.ScaleYProperty, a);
     }
 
     /// <summary>The accent as picked here, so the window's own controls show the choice straight away.</summary>
@@ -194,14 +263,19 @@ internal sealed partial class SettingsWindow : Window
 
     private void Render()
     {
+        _pill.Visibility = Visibility.Collapsed;
+        _hint.Visibility = Visibility.Collapsed;
         if (_news != null) { RenderNews(); RenderBanner(); return; }
         if (_step >= 0) { RenderSetup(); RenderPreview(); RenderBanner(); return; }
         var sec = Sections.First(x => x.Id == _section);
         _title.Text = sec.Name;
         _blurb.Text = sec.Blurb;
 
-        _nav.Children.Clear();
-        foreach (var x in Sections) _nav.Children.Add(NavButton(x.Id, x.Name, x.Icon));
+        bool moved = _shownSection != null && _shownSection != _section;
+        bool first = _shownSection == null;
+        _shownSection = _section;
+        ShowNav(animate: !first);
+        _hint.Visibility = Visibility.Visible;
 
         _rows.Children.Clear();
         _apps = null;
@@ -247,6 +321,14 @@ internal sealed partial class SettingsWindow : Window
                 }, Segments(new[] { ("custom", "Your pick"), ("windows", "Windows"), ("wallpaper", "Wallpaper") }, _s.AccentSource, k => _s.AccentSource = k)));
                 if (_s.AccentSource is not ("windows" or "wallpaper")) Add(Row("", null, Swatches()));
                 Add(Toggle("Glass blur", "Blurs what is behind the bar, the dock and menus", _s.Blur, on => _s.Blur = on));
+                var motion = Motion.Current;
+                Add(Row("Motion", (motion switch
+                {
+                    Motion.Level.Reduced => "Menus and cards fade in and out, without moving",
+                    Motion.Level.Off => "Menus and cards appear and go at once",
+                    _ => "Menus and cards grow out of the button you click, and shrink back into it",
+                }) + (string.IsNullOrEmpty(_s.Motion) ? " (as Windows’ animation effects are set)" : ""),
+                    Segments(new[] { ("full", "Full"), ("reduced", "Reduced"), ("off", "Off") }, Motion.Key(motion), k => _s.Motion = k)));
                 break;
             case "bar":
                 Add(Toggle("24-hour clock", _s.Use24Hour ? "Shows 14:05" : "Shows 2:05", _s.Use24Hour, on => _s.Use24Hour = on));
@@ -324,6 +406,20 @@ internal sealed partial class SettingsWindow : Window
 
         RenderPreview();
         RenderBanner();
+        if (moved) FadeInBody();
+    }
+
+    /// <summary>The section's settings come in as you move to it.</summary>
+    private void FadeInBody()
+    {
+        var level = Motion.Current;
+        if (level == Motion.Level.Off) return;
+        _scroll.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(level == Motion.Level.Full ? 200 : 150))
+            { EasingFunction = new Motion.Curve(Motion.Ease) });
+        if (level != Motion.Level.Full) return;
+        var move = new TranslateTransform(0, 8);
+        _scroll.RenderTransform = move;
+        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = new Motion.Curve(Motion.Ease) });
     }
 
     /// <summary>Change a setting: save it, then redraw (the preview and the banner follow).</summary>
@@ -341,20 +437,46 @@ internal sealed partial class SettingsWindow : Window
         _rows.Children.Add(row);
     }
 
-    private Border NavButton(string id, string name, string icon)
+    /// <summary>The sidebar's buttons (made once), with the pill under the one you're on.</summary>
+    private void ShowNav(bool animate)
     {
-        bool on = id == _section;
-        var on_ = Theme.Brush(Theme.WithAlpha(Accent, _dark ? 0.32 : 0.18));
-        var row = Ui.Row(10, Icons.Line(icon, 16, _fg, 1.8), Ui.Text(name, _fg, 13));
+        _pill.Visibility = Visibility.Visible;
+        _pill.Background = Theme.Brush(Theme.WithAlpha(Accent, _dark ? 0.32 : 0.18));
+        if (_navItems.Count == 0)
+            foreach (var x in Sections) _navItems.Add((x.Id, NavButton(x.Id, x.Name, x.Icon, x.Fill)));
+        if (_nav.Children.Count != _navItems.Count || _nav.Children[0] != _navItems[0].Box)
+        {
+            _nav.Children.Clear();
+            foreach (var (_, box) in _navItems) _nav.Children.Add(box);
+        }
+        int at = Math.Max(0, _navItems.FindIndex(x => x.Id == _section));
+        foreach (var (id, box) in _navItems) if (id == _section) box.Background = Brushes.Transparent;
+        double y = at * NavStep;
+        if (!animate || Motion.Current == Motion.Level.Off) { _pillMove.BeginAnimation(TranslateTransform.YProperty, null); _pillMove.Y = y; return; }
+        _pillMove.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(y, TimeSpan.FromMilliseconds(Motion.Current == Motion.Level.Full ? 300 : 160))
+            { EasingFunction = new Motion.Curve(Motion.Current == Motion.Level.Full ? Motion.Grow : Motion.Ease) });
+    }
+
+    private void Go(string id)
+    {
+        if (_section == id || _step >= 0 || _news != null) return;
+        _section = id;
+        _scroll.ScrollToTop();
+        Render();
+    }
+
+    private Border NavButton(string id, string name, string icon, string? fill)
+    {
+        var row = Ui.Row(10, Icons.Outline(icon, fill, 16, _fg, 1.7), Ui.Text(name, _fg, 13));
         var b = new Border
         {
-            Height = 36, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 2),
-            Background = on ? on_ : Brushes.Transparent, Child = row, Cursor = Cursors.Hand, Focusable = true,
+            Height = 36, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, NavStep - 36),
+            Background = Brushes.Transparent, Child = row, Cursor = Cursors.Hand, Focusable = true,
         };
-        b.MouseEnter += (_, _) => { if (!on) b.Background = _hover; };
-        b.MouseLeave += (_, _) => { if (!on) b.Background = Brushes.Transparent; };
-        b.MouseLeftButtonUp += (_, _) => { _section = id; _scroll.ScrollToTop(); Render(); };
-        b.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) { _section = id; Render(); } };
+        b.MouseEnter += (_, _) => { if (id != _section) b.Background = _hover; };
+        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        b.MouseLeftButtonUp += (_, _) => { b.Background = Brushes.Transparent; Go(id); };
+        b.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) Go(id); };
         Ui.AutomationName(b, name);
         return b;
     }
@@ -697,11 +819,28 @@ internal sealed partial class SettingsWindow : Window
 
     // ───────────────────────── preview ─────────────────────────
 
-    /// <summary>A small bar and dock drawn from the settings as they are now (not as BarDock was started).</summary>
+    // The preview's parts, so pointing at one can light it up without drawing the whole picture again.
+    private string? _pvHover;
+    private Border? _pvBar, _pvTray, _pvDockRing, _pvChip;
+    private TextBlock? _pvChipText;
+    /// <summary>The preview corner the pointer is on, so its label sits beside it.</summary>
+    private (HorizontalAlignment H, VerticalAlignment V) _pvCorner = (HorizontalAlignment.Left, VerticalAlignment.Top);
+    private FrameworkElement? _pvDock;
+    private readonly List<(Border Glow, string Corner)> _pvCorners = new();
+    private readonly List<(FrameworkElement Icon, double Size)> _pvIcons = new();
+    private double _pvDockHidden;   // how far down the dock waits when it hides always (0 when it doesn't)
+    private int _pvOver = -1;
+
+    /// <summary>
+    /// A small bar and dock drawn from the settings as they are now (not as BarDock was started). Click a part to
+    /// go to its settings; point at the dock to try magnify (or the motion picked instead).
+    /// </summary>
     private void RenderPreview()
     {
         bool light = !_s.Dark;
-        var accent = Theme.Brush(Accent);
+        bool live = _step < 0 && _news == null;
+        var accentColor = Accent;
+        var accent = Theme.Brush(accentColor);
         var fg = Theme.Brush(light ? Color.FromRgb(0x11, 0x18, 0x27) : Color.FromRgb(0xF5, 0xF5, 0xF7));
         var dim = Theme.Brush(light ? Color.FromArgb(0x66, 0x11, 0x18, 0x27) : Color.FromArgb(0x80, 0xF5, 0xF5, 0xF7));
         var barBg = Theme.Brush(light ? Color.FromArgb((byte)(_s.Blur ? 225 : 255), 240, 240, 246) : Color.FromArgb((byte)(_s.Blur ? 210 : 255), 26, 26, 34));
@@ -711,67 +850,298 @@ internal sealed partial class SettingsWindow : Window
         {
             var glass = light ? Color.FromRgb(246, 246, 248) : Color.FromRgb(36, 36, 42);
             fg = Theme.Brush(light ? Color.FromRgb(0x1C, 0x1C, 0x22) : Color.FromRgb(0xF2, 0xF2, 0xF4));
-            barBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? (light ? 175 : 150) : 255), glass.R, glass.G, glass.B));
-            dockBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? 130 - (light ? 0 : 10) : 255), glass.R, glass.G, glass.B));
+            barBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? (light ? 200 : 176) : 255), glass.R, glass.G, glass.B));
+            dockBg = Theme.Brush(Color.FromArgb((byte)(_s.Blur ? (light ? 130 : 120) : 255), glass.R, glass.G, glass.B));
             line = Theme.Brush(light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255));
         }
 
+        _pvCorners.Clear();
+        _pvIcons.Clear();
+        _pvOver = -1;
         var g = new Grid();
+
+        // A wallpaper: a warm sky with a few soft shapes, so the glass has something to show.
+        var sky = new LinearGradientBrush { StartPoint = new Point(0.4, 0), EndPoint = new Point(0.6, 1) };
+        sky.GradientStops.Add(new GradientStop(Color.FromRgb(0xF0, 0xB4, 0x89), 0));
+        sky.GradientStops.Add(new GradientStop(Color.FromRgb(0xE3, 0x9A, 0x6C), 0.38));
+        sky.GradientStops.Add(new GradientStop(Color.FromRgb(0xB8, 0x6A, 0x58), 0.70));
+        sky.GradientStops.Add(new GradientStop(Color.FromRgb(0x6E, 0x40, 0x48), 1));
+        _preview.Background = sky;
+        var shapes = new Canvas { IsHitTestVisible = false };
+        void Blob(double size, Color c, double op, double? left, double? right, double? topY, double? bottom)
+        {
+            var e = new Ellipse { Width = size, Height = size, Fill = Theme.Brush(c), Opacity = op };
+            if (left is { } l) Canvas.SetLeft(e, l);
+            if (right is { } r) Canvas.SetRight(e, r);
+            if (topY is { } t) Canvas.SetTop(e, t);
+            if (bottom is { } b) Canvas.SetBottom(e, b);
+            shapes.Children.Add(e);
+        }
+        Blob(220, Color.FromRgb(0x5B, 0x8D, 0xEF), 0.75, -40, null, 40, null);
+        Blob(160, Color.FromRgb(0xF7, 0xD7, 0x74), 0.8, null, 60, -50, null);
+        Blob(180, Color.FromRgb(0x3F, 0xB3, 0x9A), 0.7, null, -40, null, -70);
+        g.Children.Add(shapes);
+        // Shapes seen through the glass are softened, as BarDock's blur does.
+        if (_s.Blur) shapes.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 2 };
+
+        // The Windows taskbar, if it's kept
+        if (!_s.HideTaskbar)
+            g.Children.Add(new Border { Height = 18, VerticalAlignment = VerticalAlignment.Bottom, Background = Theme.Brush(Color.FromArgb(235, 20, 24, 33)), IsHitTestVisible = false });
+
+        // The dock
+        _pvDock = null; _pvDockRing = null; _pvDockHidden = 0;
+        double size = Math.Round(_s.DockIconSize * 0.55);
+        double dockBottom = _s.HideTaskbar ? 8 : 26;
+        if (_s.ShowDock)
+        {
+            var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+            int i = 0;
+            foreach (var pin in _s.Pinned.Where(p => !p.Stack).Take(6))
+            {
+                var tile = new Border { Width = size, Height = size };
+                if (IconCache.Get(pin.Path, 64) is ImageSource img) tile.Background = IconCache.Brush(img);
+                else { tile.Background = accent; tile.CornerRadius = new CornerRadius(size * 0.22); }
+                icons.Children.Add(DockSlot(tile, i == 0 ? accent : null, i));
+                _pvIcons.Add((tile, size));
+                i++;
+            }
+            icons.Children.Add(new Border { Width = 1, Height = size * 0.8, Background = line, Margin = new Thickness(6, 0, 6, size * 0.1 + 6), VerticalAlignment = VerticalAlignment.Bottom });
+            var dl = new FolderIcon { Width = size, Height = size };
+            icons.Children.Add(DockSlot(dl, null, i));
+            _pvIcons.Add((dl, size));
+            foreach (var st in _s.Stacks.Take(3))
+            {
+                i++;
+                var f = new FolderIcon(FolderIcon.GlyphFor(st.Path)) { Width = size, Height = size };
+                icons.Children.Add(DockSlot(f, null, i));
+                _pvIcons.Add((f, size));
+            }
+            double radius = Math.Round(size * 0.42) + 4;
+            var dock = new Border
+            {
+                Background = dockBg, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(radius),
+                Padding = new Thickness(10, 5, 10, 3), Child = icons,
+            };
+            _pvDockRing = new Border
+            {
+                BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, CornerRadius = new CornerRadius(radius + 2), Child = dock,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, dockBottom - 2), Cursor = live ? Cursors.Hand : null,
+            };
+            _pvDock = _pvDockRing;
+            // Hidden "always": just its top peeks out, as it waits at the bottom edge; pointing at it brings it up.
+            if (_s.DockHide == "always") _pvDockHidden = size * 0.85 + dockBottom;
+            _pvDockRing.RenderTransform = new TranslateTransform(0, _pvDockHidden);
+            // The area the dock answers in: the bottom of the screen, like the real one.
+            var zone = new Border { Height = Math.Max(70, size * 1.6 + dockBottom + 16), VerticalAlignment = VerticalAlignment.Bottom, Background = Brushes.Transparent };
+            var dockLayer = new Grid();
+            dockLayer.Children.Add(zone);
+            dockLayer.Children.Add(_pvDockRing);
+            dockLayer.VerticalAlignment = VerticalAlignment.Bottom;
+            if (live)
+            {
+                dockLayer.MouseEnter += (_, _) => { Hover("dock"); SlideDock(true); };
+                dockLayer.MouseLeave += (_, _) => { Hover(null); SlideDock(false); Magnify(-1); };
+                dockLayer.MouseMove += (_, e) => Magnify(NearestIcon(e));
+                _pvDockRing.MouseLeftButtonUp += (_, _) => Go("dock");
+            }
+            g.Children.Add(dockLayer);
+        }
 
         // The bar
         var left = Ui.Row(10, Icons.StartDots(11, fg));
         if (_s.ShowWindowTitle) left.Children.Add(Ui.Text("File Explorer", fg, 11, FontWeights.SemiBold));
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _pvTray = null;
         if (_s.Tray)
+        {
+            var dots = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var b in new[] { dim, dim, accent })
-                right.Children.Add(new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(3), Background = b, Margin = new Thickness(0, 0, 6, 0) });
+                dots.Children.Add(new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(3), Background = b, Margin = new Thickness(dots.Children.Count > 0 ? 5 : 0, 0, 0, 0) });
+            _pvTray = new Border
+            {
+                Child = dots, Padding = new Thickness(4, 2, 4, 2), CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 6, 0),
+                BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Background = Brushes.Transparent,
+            };
+            if (live)
+            {
+                _pvTray.MouseEnter += (_, _) => Hover("tray");
+                _pvTray.MouseLeave += (_, _) => Hover(_pvBar?.IsMouseOver == true ? "bar" : null);
+                _pvTray.MouseLeftButtonUp += (_, e) => { e.Handled = true; Go("tray"); };
+            }
+            right.Children.Add(_pvTray);
+        }
         right.Children.Add(Ui.Text(DateTime.Now.ToString(_s.Use24Hour ? "HH:mm" : "h:mm"), fg, 11));
-        var barRow = new DockPanel { Margin = new Thickness(12, 0, 12, 0) };
+        var barRow = new DockPanel { Margin = new Thickness(10, 0, 10, 0) };
         DockPanel.SetDock(right, System.Windows.Controls.Dock.Right);
         barRow.Children.Add(right);
         barRow.Children.Add(left);
-        g.Children.Add(new Border { Height = 24, VerticalAlignment = VerticalAlignment.Top, Background = barBg, Child = barRow });
-
-        // The Windows taskbar, if it's kept
-        if (!_s.HideTaskbar)
-            g.Children.Add(new Border { Height = 18, VerticalAlignment = VerticalAlignment.Bottom, Background = Theme.Brush(Color.FromArgb(235, 20, 24, 33)) });
-
-        // The dock
-        if (_s.ShowDock)
+        _pvBar = new Border
         {
-            double size = Math.Round(_s.DockIconSize * 0.55);
-            double[] bump = _s.DockMagnify ? new[] { 1, 1.12, 1.4, 1.12, 1, 1, 1 } : new double[] { 1, 1, 1, 1, 1, 1, 1 };
-            double[] wave = { 0, 0.07, 0.2, 0.07, 0, 0, 0 };
-            var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
-            int i = 0;
-            foreach (var pin in _s.Pinned.Where(p => !p.Stack).Take(6))
-            {
-                double sz = size * bump[i];
-                var tile = new Border { Width = sz, Height = sz };
-                if (!_s.DockMagnify) tile.RenderTransform = new TranslateTransform(0, -size * wave[i]);
-                if (IconCache.Get(pin.Path, 64) is ImageSource img) tile.Background = IconCache.Brush(img);
-                else { tile.Background = Theme.Brush(Accent); tile.CornerRadius = new CornerRadius(sz * 0.22); }
-                icons.Children.Add(DockSlot(tile, i == 0 ? accent : null, i));
-                i++;
-            }
-            icons.Children.Add(new Border { Width = 1, Height = size * 0.8, Background = line, Margin = new Thickness(6, 0, 6, size * 0.1 + 6), VerticalAlignment = VerticalAlignment.Bottom });
-            icons.Children.Add(DockSlot(new FolderIcon { Width = size * bump[Math.Min(i, 6)], Height = size * bump[Math.Min(i, 6)] }, null, i));
-            foreach (var st in _s.Stacks.Take(3))
-            {
-                i++;
-                icons.Children.Add(DockSlot(new FolderIcon(FolderIcon.GlyphFor(st.Path)) { Width = size * bump[Math.Min(i, 6)], Height = size * bump[Math.Min(i, 6)] }, null, i));
-            }
-            var dock = new Border
-            {
-                Background = dockBg, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(Math.Round(size * 0.42) + 4),
-                Padding = new Thickness(10, 5, 10, 3), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 0, _s.HideTaskbar ? 8 : 26), Child = icons,
-            };
-            // Hidden "always": just its top peeks out, as it waits at the bottom edge.
-            if (_s.DockHide == "always") dock.RenderTransform = new TranslateTransform(0, size * 0.85 + (_s.HideTaskbar ? 8 : 26));
-            g.Children.Add(dock);
+            Height = 24, VerticalAlignment = VerticalAlignment.Top, Background = barBg, Child = barRow,
+            BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Cursor = live ? Cursors.Hand : null,
+        };
+        if (live)
+        {
+            _pvBar.MouseEnter += (_, _) => { if (_pvTray?.IsMouseOver != true) Hover("bar"); };
+            _pvBar.MouseLeave += (_, _) => Hover(null);
+            _pvBar.MouseLeftButtonUp += (_, _) => Go("bar");
         }
+        g.Children.Add(_pvBar);
+
+        // The screen's corners: they glow where a hot corner is set.
+        if (live)
+            foreach (var (corner, h, v) in new[]
+            {
+                ("tl", HorizontalAlignment.Left, VerticalAlignment.Top), ("tr", HorizontalAlignment.Right, VerticalAlignment.Top),
+                ("bl", HorizontalAlignment.Left, VerticalAlignment.Bottom), ("br", HorizontalAlignment.Right, VerticalAlignment.Bottom),
+            })
+            {
+                var glow = new RadialGradientBrush
+                {
+                    Center = new Point(h == HorizontalAlignment.Left ? 0 : 1, v == VerticalAlignment.Top ? 0 : 1),
+                    RadiusX = 1, RadiusY = 1,
+                };
+                glow.GradientOrigin = glow.Center;
+                glow.GradientStops.Add(new GradientStop(Theme.WithAlpha(accentColor, 0.85), 0));
+                glow.GradientStops.Add(new GradientStop(Theme.WithAlpha(accentColor, 0), 0.75));
+                var spot = new Border { Width = 22, Height = 22, HorizontalAlignment = h, VerticalAlignment = v, Background = glow, Opacity = 0, Cursor = Cursors.Hand };
+                // It still needs to catch the pointer when it doesn't glow.
+                var hit = new Border { Width = 22, Height = 22, HorizontalAlignment = h, VerticalAlignment = v, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+                hit.MouseEnter += (_, _) => { _pvCorner = (h, v); Hover("screens"); };
+                hit.MouseLeave += (_, _) => Hover(null);
+                hit.MouseLeftButtonUp += (_, e) => { e.Handled = true; Go("screens"); };
+                Ui.AutomationName(hit, "Screen corners");
+                spot.IsHitTestVisible = false;
+                g.Children.Add(spot);
+                g.Children.Add(hit);
+                _pvCorners.Add((spot, corner));
+            }
+
+        // The label that says where a click goes.
+        _pvChipText = Ui.Text("", Brushes.White, 11);
+        _pvChip = new Border
+        {
+            Child = _pvChipText, Padding = new Thickness(9, 3, 9, 3), CornerRadius = new CornerRadius(10),
+            Background = Theme.Brush(Color.FromArgb(217, 20, 20, 26)), IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+        };
+        g.Children.Add(_pvChip);
+
         _preview.Child = g;
+        ShowFocus();
+    }
+
+    /// <summary>The part of the preview the current section is about.</summary>
+    private string? SectionPart => _step < 0 && _news == null ? _section switch
+    {
+        "bar" => "bar", "dock" => "dock", "tray" => "tray", "screens" => "screens", _ => null,
+    } : null;
+
+    private void Hover(string? part)
+    {
+        if (_pvHover == part) return;
+        _pvHover = part;
+        ShowFocus();
+    }
+
+    /// <summary>Ring the part pointed at (or the current section's part), and say where a click on it goes.</summary>
+    private void ShowFocus()
+    {
+        string? focus = _pvHover ?? SectionPart;
+        var ring = Theme.Brush(Accent);
+        if (_pvBar != null) _pvBar.BorderBrush = focus == "bar" ? ring : Brushes.Transparent;
+        if (_pvTray != null) _pvTray.BorderBrush = focus == "tray" ? ring : Brushes.Transparent;
+        if (_pvDockRing != null) _pvDockRing.BorderBrush = focus == "dock" ? ring : Brushes.Transparent;
+        foreach (var (glow, corner) in _pvCorners)
+        {
+            string set = corner switch { "tl" => _s.CornerTopLeft, "tr" => _s.CornerTopRight, "bl" => _s.CornerBottomLeft, _ => _s.CornerBottomRight };
+            Fade(glow, focus == "screens" && set != "none" ? 1 : 0);
+        }
+        if (_pvChip == null || _pvChipText == null) return;
+        if (_pvHover == null) { _pvChip.Visibility = Visibility.Collapsed; return; }
+        bool anyCorner = new[] { _s.CornerTopLeft, _s.CornerTopRight, _s.CornerBottomLeft, _s.CornerBottomRight }.Any(c => c != "none");
+        _pvChipText.Text = _pvHover switch
+        {
+            "tray" => "Background apps ›",
+            "dock" => "Dock settings ›",
+            "screens" => anyCorner ? "Screens & corners ›" : "Hot corners are off ›",
+            _ => "Top bar settings ›",
+        };
+        double size = Math.Round(_s.DockIconSize * 0.55), dockBottom = _s.HideTaskbar ? 8 : 26;
+        (_pvChip.HorizontalAlignment, _pvChip.VerticalAlignment, _pvChip.Margin) = _pvHover switch
+        {
+            "tray" => (HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 30, 44, 0)),
+            "dock" => (HorizontalAlignment.Center, VerticalAlignment.Bottom, new Thickness(0, 0, 0, dockBottom + size * 1.5 + 22)),
+            "screens" => (_pvCorner.H, _pvCorner.V, new Thickness(
+                _pvCorner.H == HorizontalAlignment.Left ? 26 : 0, _pvCorner.V == VerticalAlignment.Top ? 30 : 0,
+                _pvCorner.H == HorizontalAlignment.Right ? 26 : 0, _pvCorner.V == VerticalAlignment.Bottom ? 10 : 0)),
+            _ => (HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(10, 30, 0, 0)),
+        };
+        _pvChip.Visibility = Visibility.Visible;
+    }
+
+    private static void Fade(UIElement e, double to)
+    {
+        if (Math.Abs(e.Opacity - to) < 0.01 && !e.HasAnimatedProperties) return;
+        if (Motion.Current == Motion.Level.Off) { e.BeginAnimation(OpacityProperty, null); e.Opacity = to; return; }
+        e.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(150)) { EasingFunction = new Motion.Curve(Motion.Ease) });
+    }
+
+    /// <summary>The dock that hides always comes up while the pointer is on it, and goes down again after.</summary>
+    private void SlideDock(bool up)
+    {
+        if (_pvDock?.RenderTransform is not TranslateTransform t || _pvDockHidden <= 0) return;
+        double to = up ? 0 : _pvDockHidden;
+        if (Motion.Current == Motion.Level.Off) { t.BeginAnimation(TranslateTransform.YProperty, null); t.Y = to; return; }
+        bool full = Motion.Current == Motion.Level.Full;
+        t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(full ? 360 : 200))
+            { EasingFunction = new Motion.Curve(full && up ? Motion.Grow : Motion.Ease) });
+    }
+
+    private int NearestIcon(MouseEventArgs e)
+    {
+        if (_pvDockRing == null || !_pvDockRing.IsMouseOver) return -1;
+        int best = -1;
+        double bestD = double.MaxValue;
+        for (int i = 0; i < _pvIcons.Count; i++)
+        {
+            var icon = _pvIcons[i].Icon;
+            double d = Math.Abs(e.GetPosition(icon).X - icon.ActualWidth / 2);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    /// <summary>Icons answer the pointer as the dock is set to: magnify, or the wave, lift or springy motion.</summary>
+    private void Magnify(int over)
+    {
+        if (over == _pvOver) return;
+        _pvOver = over;
+        bool animate = Motion.Current != Motion.Level.Off;
+        var ease = new Motion.Curve(Motion.Ease);
+        var dur = TimeSpan.FromMilliseconds(150);
+        for (int i = 0; i < _pvIcons.Count; i++)
+        {
+            var (icon, size) = _pvIcons[i];
+            int dist = over < 0 ? 99 : Math.Abs(i - over);
+            double k = 1, lift = 0;
+            if (_s.DockMagnify) k = dist == 0 ? 1.5 : dist == 1 ? 1.22 : 1;
+            else if (_s.DockMotion == "springy") k = dist == 0 ? 1.15 : 1;
+            else if (_s.DockMotion == "lift") lift = dist == 0 ? 0.2 : 0;
+            else lift = dist == 0 ? 0.2 : dist == 1 ? 0.07 : 0;
+            double sz = Math.Round(size * k);
+            if (icon.RenderTransform is not TranslateTransform t) icon.RenderTransform = t = new TranslateTransform();
+            if (!animate)
+            {
+                icon.Width = icon.Height = sz;
+                t.Y = -size * lift;
+                continue;
+            }
+            icon.BeginAnimation(WidthProperty, new DoubleAnimation(sz, dur) { EasingFunction = ease });
+            icon.BeginAnimation(HeightProperty, new DoubleAnimation(sz, dur) { EasingFunction = ease });
+            t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-size * lift, TimeSpan.FromMilliseconds(_s.DockMotion == "springy" ? 260 : 180))
+                { EasingFunction = new Motion.Curve(Motion.Grow) });
+        }
     }
 
     private static UIElement DockSlot(FrameworkElement icon, Brush? dot, int i)

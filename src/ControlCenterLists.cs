@@ -91,7 +91,12 @@ internal sealed partial class ControlCenter
             ReadPaired();
         }
         _pageTimer.Start();
-        _m.Relayout();
+        _m.RelayoutSmooth();
+        // The list's rows come in one after another, after the header.
+        var rows = new List<UIElement> { col.Children[0] };
+        foreach (UIElement r in _pageBody.Children) rows.Add(r);
+        for (int i = 2; i < col.Children.Count; i++) rows.Add(col.Children[i]);
+        _m.RippleList(rows);
     }
 
     private void Back()
@@ -100,7 +105,7 @@ internal sealed partial class ControlCenter
         _main.Visibility = Visibility.Visible;
         _page.Visibility = Visibility.Collapsed;
         _page.Child = null;
-        _m.Relayout();
+        _m.RelayoutSmooth();
     }
 
     /// <summary>Stop what the list was doing: its timer and the watch for devices nearby.</summary>

@@ -19,7 +19,7 @@ internal sealed record Feature(
 /// </summary>
 internal static class Features
 {
-    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13), V014 = new(0, 14), V015 = new(0, 15);
+    private static readonly Version V011 = new(0, 11), V012 = new(0, 12), V013 = new(0, 13), V014 = new(0, 14), V015 = new(0, 15), V016 = new(0, 16);
 
     private static App A => App.Current_;
     private static Hub? H => A.HubRef;
@@ -28,6 +28,8 @@ internal static class Features
 
     public static readonly Feature[] All =
     {
+        new("Menus that grow from the button", "Menus and cards open out of what you clicked and shrink back into it; Settings › Appearance › Motion also has Reduced and Off", V016, V016,
+            s => Motion.Parse(s.Motion) == Motion.Level.Full, (s, on) => s.Motion = on ? "full" : "reduced", () => { }),
         new("Control Center Edit mode", "Tiles in sizes of your choice, Now playing up to 3 rows tall; click Edit at the bottom of the card to move, resize or hide them", V015, V015,
             s => s.ControlCenterGrid, (s, on) => s.ControlCenterGrid = on, () => { }),
         new("Battery card", "Click the battery in the bar for the charge, time left and Windows’ power mode", V014, V014,

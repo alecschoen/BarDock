@@ -233,8 +233,9 @@ internal sealed class SearchWindow : Window
         TakeFocus();
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
-        slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        var level = Motion.Current;
+        _root.BeginAnimation(OpacityProperty, new DoubleAnimation(level == Motion.Level.Off ? 1 : 0, 1, TimeSpan.FromMilliseconds(level == Motion.Level.Off ? 0 : 120)) { EasingFunction = ease });
+        slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(level == Motion.Level.Full ? 160 : 0)) { EasingFunction = ease });
 
         _hook = MouseHook.Listen(pt =>
         {

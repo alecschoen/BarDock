@@ -80,7 +80,7 @@ internal sealed class Marquee : Border
         mask.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
         OpacityMask = mask;
 
-        if (!SystemParameters.ClientAreaAnimation) { Stop(); return; }
+        if (Motion.Current != Motion.Level.Full) { Stop(); return; }
         _b.Visibility = Visibility.Visible;
         double dist = need + Space, move = dist / Speed;
         var a = new DoubleAnimationUsingKeyFrames { RepeatBehavior = RepeatBehavior.Forever };

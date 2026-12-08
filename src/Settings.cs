@@ -40,6 +40,8 @@ internal sealed class Settings
     public bool Use24Hour { get; set; } = true;
     public bool ShowWindowTitle { get; set; } = false;
     public bool Blur { get; set; } = true;
+    /// <summary>How menus and cards move as they open: full | reduced | off; empty follows Windows' animation setting.</summary>
+    public string Motion { get; set; } = "";
     /// <summary>glass (graphite or frosted white, fine edges, rounder cards) | classic (the look before 0.13)</summary>
     public string Look { get; set; } = "glass";
     public bool HideTaskbar { get; set; } = true;

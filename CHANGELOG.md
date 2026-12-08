@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16
+
+- **Menus that grow from the button:** menus and cards now open out of
+  what you clicked, with a little spring, and shrink back into it when
+  they close. Their rows come in one after another. The Control Center's
+  Wi-Fi and Bluetooth lists grow and shrink to fit as they open.
+- **Settings › Appearance › Motion:** Full, Reduced (a quick fade only) or
+  Off (everything appears at once). Until you pick one, it follows Windows'
+  "Animation effects" setting. Scrolling song titles follow it too.
+- **A new look for Settings:** it opens on General, with new outline icons
+  in the sidebar and a highlight that slides to the section you pick.
+  Where Windows 11 allows it, the window is frosted glass to match the bar
+  and dock (it stays solid with Glass blur off).
+- **A preview you can click:** click the bar, the background-app icons,
+  the dock or a corner of the preview to jump to its settings. Hovering
+  shows what each part opens, and the dock magnifies under the pointer
+  the way yours does.
+
 ## 0.15.1
 
 - **Switches can be 2×2 in the Control Center:** in Edit mode, pick M and

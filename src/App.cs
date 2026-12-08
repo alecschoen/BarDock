@@ -178,6 +178,7 @@ public sealed class App : Application
         try
         {
             settings = Settings.Load();
+            Motion.Settings = settings;
             SettingsWindow.StartedWith = SettingsWindow.RestartKey(settings);
             _hub = new Hub(settings, Dispatcher);
             // The tray goes first: it tells every app to send its icon again, and the bar shouldn't take
