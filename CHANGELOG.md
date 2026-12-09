@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.1
+
+- **Updating works after Windows updates .NET:** if Windows Update replaced
+  .NET while BarDock was running, updating BarDock could fail with "Could
+  not load file or assembly System.IO.Compression". BarDock now loads what
+  it needs for updating when it starts, and if a file is missing anyway it
+  restarts and finishes the update by itself.
+
 ## 0.16
 
 - **Menus that grow from the button:** menus and cards now open out of
