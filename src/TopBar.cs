@@ -1006,7 +1006,10 @@ internal sealed partial class TopBar : Window
         {
             panel = _mode switch { Mode.Music => _musicC, Mode.Volume => _volC, Mode.Printing => _printC!, _ => _idleC };
             panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            w = Math.Max(_mode == Mode.Idle ? 150 : 170, panel.DesiredSize.Width + 32);
+            // DesiredSize includes the margin the frame code centres the content with: take it out, or the island
+            // grows a little every time this runs (each minute, with the clock).
+            double contentW = Math.Max(0, panel.DesiredSize.Width - panel.Margin.Left - panel.Margin.Right);
+            w = Math.Max(_mode == Mode.Idle ? 150 : 170, contentW + 32);
             h = 0; // compact: follows the bar height
             _islRestW = w;
         }

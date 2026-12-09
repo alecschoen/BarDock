@@ -6,6 +6,8 @@
   everything in it; the bar floats inside it with rounded ends; and
   magnify works like the real dock: the icons grow up out of the dock
   instead of making it taller.
+- **The clock island keeps its size:** it no longer grows a little wider
+  every minute.
 
 ## 0.16.1
 
