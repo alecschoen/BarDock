@@ -22,7 +22,8 @@ internal static class MenuIcons
     public const string Close = "M6 6l12 12M18 6L6 18";
     public const string Open = "M7 17L17 7M9 7h8v8";
     public const string Trash = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6";
-    public const string Gear = "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1";
+    /// <summary>An eight-tooth cog (the same as Settings' General), so it isn't mistaken for the brightness sun.</summary>
+    public const string Gear = "M10.02 5.08L10.55 2.31L13.45 2.31L13.98 5.08L15.49 5.70L17.83 4.12L19.88 6.17L18.30 8.51L18.92 10.02L21.69 10.55L21.69 13.45L18.92 13.98L18.30 15.49L19.88 17.83L17.83 19.88L15.49 18.30L13.98 18.92L13.45 21.69L10.55 21.69L10.02 18.92L8.51 18.30L6.17 19.88L4.12 17.83L5.70 15.49L5.08 13.98L2.31 13.45L2.31 10.55L5.08 10.02L5.70 8.51L4.12 6.17L6.17 4.12L8.51 5.70Z M12 8.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4z";
     public const string Update = "M12 4v11M7 10l5 5l5-5M5 20h14";
     public const string Restart = "M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5";
     public const string Power = "M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0";

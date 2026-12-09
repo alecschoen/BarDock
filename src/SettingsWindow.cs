@@ -49,10 +49,7 @@ internal sealed partial class SettingsWindow : Window
 
     // The sidebar's outline icons (24×24): lines, and the parts drawn filled.
     private const string FrameIcon = "M5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11A2.5 2.5 0 0 1 5.5 4z";
-    private static readonly string GearIcon =
-        "M10.02 5.08L10.55 2.31L13.45 2.31L13.98 5.08L15.49 5.70L17.83 4.12L19.88 6.17L18.30 8.51L18.92 10.02L21.69 10.55L21.69 13.45L18.92 13.98" +
-        "L18.30 15.49L19.88 17.83L17.83 19.88L15.49 18.30L13.98 18.92L13.45 21.69L10.55 21.69L10.02 18.92L8.51 18.30L6.17 19.88L4.12 17.83L5.70 15.49" +
-        "L5.08 13.98L2.31 13.45L2.31 10.55L5.08 10.02L5.70 8.51L4.12 6.17L6.17 4.12L8.51 5.70Z" + Icons.Dot(12, 12, 3.2);
+    private static readonly string GearIcon = MenuIcons.Gear;
 
     private static readonly (string Id, string Name, string Blurb, string Icon, string? Fill)[] Sections =
     {

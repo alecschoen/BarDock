@@ -61,6 +61,9 @@ internal sealed class AudioVolume
         return _vol;
     }
 
+    /// <summary>Look the output up again next time: Windows just switched it.</summary>
+    public void Forget() => _vol = null;
+
     /// <summary>Volume 0–100, or -1 if there is no output device.</summary>
     public int Level
     {

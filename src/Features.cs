@@ -28,6 +28,10 @@ internal static class Features
 
     public static readonly Feature[] All =
     {
+        new("Sound icon shows the device", "Headphones, earbuds, a headset or a screen in place of the speaker when the sound goes there; the Control Center lists them the same way", V016, V016,
+            s => s.SoundOutputIcon, (s, on) => s.SoundOutputIcon = on, () => A.ForBars(b => b.ApplySoundOutput())),
+        new("Show when the sound moves", "Plug in headphones or connect earbuds and the clock shows the device and its volume for a moment", V016, V016,
+            s => s.SoundOutputIsland, (s, on) => s.SoundOutputIsland = on, () => { }),
         new("Menus that grow from the button", "Menus and cards open out of what you clicked and shrink back into it; Settings › Appearance › Motion also has Reduced and Off", V016, V016,
             s => Motion.Parse(s.Motion) == Motion.Level.Full, (s, on) => s.Motion = on ? "full" : "reduced", () => { }),
         new("Control Center Edit mode", "Tiles in sizes of your choice, Now playing up to 3 rows tall; click Edit at the bottom of the card to move, resize or hide them", V015, V015,

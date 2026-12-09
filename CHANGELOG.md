@@ -17,6 +17,22 @@
   the dock or a corner of the preview to jump to its settings. Hovering
   shows what each part opens, and the dock magnifies under the pointer
   the way yours does.
+- **The sound icon shows where the sound goes:** with headphones, earbuds,
+  a headset, a Bluetooth speaker or a TV/monitor playing, the speaker in
+  the bar turns into that device (crossed out when muted). The Control
+  Center's Sound tile and its list of outputs show the same icons. When
+  the sound moves, say you plug in headphones or your earbuds connect, the
+  clock shows the device and its volume for a moment. Both have a switch
+  in Settings.
+- **Bluetooth says Connecting… until it's connected:** clicking Connect
+  used to show Connected straight away, flip back to Not connected, then
+  settle. Now the device shows Connecting… with a turning ring until
+  Windows says it's really connected, and the Bluetooth tile says
+  "Connecting to …" meanwhile. If nothing happens in 20 seconds it says
+  "Didn't connect. Is it on and in reach?" with a Try again button.
+- **A proper cog for Settings:** the Settings icon in the Control Center,
+  BarDock's menu, the Start menu and search was a circle with rays that
+  looked like the brightness sun. It's a cog now.
 
 ## 0.15.1
 

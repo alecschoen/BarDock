@@ -110,7 +110,7 @@ internal sealed partial class SettingsWindow
     private int ExtrasOn() => new[]
     {
         _s.Search, _s.ControlCenter, _s.Calendar, _s.Weather, _s.SystemMonitor, _s.Printer3D, _s.ExplorerActions, _s.WindowTabs,
-        _s.BarHideKey, _s.StartButton != "windows", _s.AppMenu, _s.BrightnessIsland, _s.VolumeKeys, _s.DockBadges, _s.DockProgress, _s.DockBounce, _s.DockAttentionDot, _s.DockRecent,
+        _s.BarHideKey, _s.StartButton != "windows", _s.AppMenu, _s.BrightnessIsland, _s.VolumeKeys, _s.SoundOutputIcon, _s.SoundOutputIsland, _s.DockBadges, _s.DockProgress, _s.DockBounce, _s.DockAttentionDot, _s.DockRecent,
     }.Count(x => x);
 
     private Border StepPill(int i)

@@ -83,6 +83,12 @@ internal sealed partial class SettingsWindow
             _s.VolumeKeys = on;
             App.Current_.ApplyVolumeKeys();
         }));
+        Add(Toggle("Sound icon shows the device", "Headphones, earbuds, a headset or a screen instead of the speaker, when the sound goes there", _s.SoundOutputIcon, on =>
+        {
+            _s.SoundOutputIcon = on;
+            App.Current_.ForBars(b => b.ApplySoundOutput());
+        }));
+        Add(Toggle("Show when the sound moves", "Plug in headphones or connect earbuds and the clock shows the device and its volume for a moment", _s.SoundOutputIsland, on => _s.SoundOutputIsland = on));
 
         Add(Toggle("Hide the bar with a shortcut", "Hidden, it gets out of windows’ way like the dock; push the mouse against the top edge to see it", _s.BarHideKey, on =>
         {

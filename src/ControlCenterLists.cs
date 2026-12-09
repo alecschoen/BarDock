@@ -43,6 +43,12 @@ internal sealed partial class ControlCenter
     private static List<BtDevices.Device>? _lastPaired;
     private BtDevices.Nearby? _nearby;
     private readonly HashSet<string> _working = new();
+    // Devices Windows took a connect or disconnect for, until it says they did (or gives up after PendingSec).
+    private readonly Dictionary<string, (bool connect, DateTime since, string name)> _pending = new();
+    // Devices that didn't connect in time: "Didn't connect", with Try again.
+    private readonly HashSet<string> _didntConnect = new();
+    private DispatcherTimer? _pendingTimer;
+    private const double PendingSec = 20;
 
     // ───────────────────────── moving between the card and a list ─────────────────────────
 
@@ -120,6 +126,7 @@ internal sealed partial class ControlCenter
         _pageSwitch = null;
         _pwFor = _connecting = _errorFor = _error = null;
         _working.Clear();
+        // _pending stays: the main page's Bluetooth tile keeps saying "Connecting to …" until it's done.
     }
 
     /// <summary>A switch on a tile or a list's header changed a radio: bring the list up to date.</summary>
@@ -464,20 +471,41 @@ internal sealed partial class ControlCenter
 
     private async void ReadPaired()
     {
-        if (_pageKind != PageKind.Bluetooth || _btBusy || _working.Count > 0) return;
-        if (_bt.State == SwitchState.Off) { RenderBluetooth(); return; }
+        // While a device is connecting, keep looking even from the main page: its Bluetooth tile says so too.
+        bool watching = _pageKind == PageKind.Bluetooth || _pending.Count > 0;
+        if (!watching || _closed || _btBusy || _working.Count > 0) return;
+        if (_bt.State == SwitchState.Off) { _pending.Clear(); RenderBluetooth(); return; }
         _btBusy = true;
         try
         {
             var list = await BtDevices.PairedAsync();
             // No answer yet: the list keeps what it showed, and the next tick asks again.
-            if (_pageKind != PageKind.Bluetooth || list == null) return;
+            if (_closed || list == null || (_pageKind != PageKind.Bluetooth && _pending.Count == 0)) return;
             _paired = _lastPaired = list;
             _pairedRead = true;
+            SettlePending();
             KnowConnected();
             RenderBluetooth();
         }
         finally { _btBusy = false; }
+    }
+
+    /// <summary>
+    /// A device that's waiting is done once Windows says it's connected (or gone). Windows says nothing in
+    /// between, so until then the row shows Connecting…; after <see cref="PendingSec"/> it gives up.
+    /// </summary>
+    private void SettlePending()
+    {
+        foreach (var (id, p) in _pending.ToList())
+        {
+            var d = _paired.FirstOrDefault(x => x.Id == id);
+            if (d == null || d.Connected == p.connect) { _pending.Remove(id); continue; }
+            if ((DateTime.Now - p.since).TotalSeconds < PendingSec) continue;
+            _pending.Remove(id);
+            if (p.connect) _didntConnect.Add(id);
+            Log.Write($"bluetooth: {(p.connect ? "connect" : "disconnect")} not done after {PendingSec} s");
+        }
+        if (_pending.Count == 0) { _pendingTimer?.Stop(); _pendingTimer = null; }
     }
 
     private void RenderBluetooth()
@@ -527,21 +555,31 @@ internal sealed partial class ControlCenter
             Background = lit ? _accent : Theme.Brush(Theme.WithAlpha(_t.Fg, 0.12)),
         };
         bool working = _working.Contains(d.Id);
+        bool pending = !nearby && _pending.ContainsKey(d.Id);
+        bool failed = !nearby && !working && !pending && !d.Connected && _didntConnect.Contains(d.Id);
         UIElement? second = null;
+        string? stateName = null;
         if (!nearby)
         {
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            string state = working ? (d.Connected ? "Disconnecting…" : "Connecting…") : d.Connected ? "Connected" : "Not connected";
-            sp.Children.Add(Ui.Text(state, _sub, 11));
-            if (d.Connected && d.Battery is int b && !working) sp.Children.Add(Battery(b));
+            bool connecting = pending ? _pending[d.Id].connect : !d.Connected;
+            string state = working || pending ? (connecting ? "Connecting…" : "Disconnecting…")
+                : failed ? "Didn’t connect. Is it on and in reach?"
+                : d.Connected ? "Connected" : "Not connected";
+            stateName = state;
+            var stateText = Ui.Text(state, failed ? Theme.Brush(Color.FromRgb(0xF2, 0xB3, 0x6B)) : _sub, 11);
+            stateText.TextTrimming = TextTrimming.CharacterEllipsis;
+            sp.Children.Add(stateText);
+            if (d.Connected && d.Battery is int b && !working && !pending) sp.Children.Add(Battery(b));
             second = sp;
         }
         else if (working) second = Ui.Text("Pairing…", _sub, 11);
 
         UIElement? right = null;
         if (nearby && !working) right = Pill("Pair", null, () => Pair(d));
-        else if (!nearby && d.CanSwitch && !working) right = Pill(d.Connected ? "Disconnect" : "Connect", null, () => Switch(d));
-        string name = d.Name + (nearby ? ", nearby" : d.Connected ? ", connected" : ", not connected") + (d.Battery is int bb ? $", battery {bb}%" : "");
+        else if (!nearby && (working || pending)) right = Spinner();
+        else if (!nearby && d.CanSwitch) right = Pill(failed ? "Try again" : d.Connected ? "Disconnect" : "Connect", null, () => Switch(d));
+        string name = d.Name + (nearby ? ", nearby" : ", " + (stateName ?? "").TrimEnd('…', '.').ToLowerInvariant()) + (d.Battery is int bb && d.Connected ? $", battery {bb}%" : "");
         return Row(Line3(circle, TwoLines(d.Name, second), right), null, null, name);
     }
 
@@ -561,28 +599,55 @@ internal sealed partial class ControlCenter
         return sp;
     }
 
+    /// <summary>
+    /// Connect or disconnect. Windows answers "taken" at once but only says the device is connected once it
+    /// really is, a few seconds later, so the row says Connecting… until then instead of claiming it early.
+    /// </summary>
     private async void Switch(BtDevices.Device d)
     {
+        bool connect = !d.Connected;
+        _didntConnect.Remove(d.Id);
         _working.Add(d.Id);
+        _pending[d.Id] = (connect, DateTime.Now, d.Name);
         RenderBluetooth();
-        bool? ok = await BtDevices.SetConnectedAsync(d, !d.Connected);
+        ShowBluetooth(_bt.State);
+        bool? ok = await BtDevices.SetConnectedAsync(d, connect);
         _working.Remove(d.Id);
-        if (_pageKind != PageKind.Bluetooth) return;
-        if (ok == false) { Close(); SystemControls.OpenUri("ms-settings:bluetooth"); return; }
-        // Windows took it: show it switched now, as Windows' own list is slow to say so. The read below corrects
-        // it if the device didn't follow (and after no answer at all, that read is what tells).
-        if (ok == true)
-        {
-            _paired = _paired.Select(p => p.Id == d.Id ? p with { Connected = !d.Connected, Battery = !d.Connected && WifiNetworks.Fake ? 70 : null } : p)
-                .OrderByDescending(p => p.Connected).ThenBy(p => p.Name).ToList();
-            _lastPaired = _paired;
-            KnowConnected();
-        }
+        if (_closed) return;
+        if (ok == false) { _pending.Remove(d.Id); Close(); SystemControls.OpenUri("ms-settings:bluetooth"); return; }
+        // Taken (or no answer, when the device may still follow): wait for Windows to say it's done.
+        _pending[d.Id] = (connect, DateTime.Now, d.Name);
         RenderBluetooth();
-        // A headset takes a few seconds to say it's connected.
-        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        t.Tick += (_, _) => { t.Stop(); if (!WifiNetworks.Fake) ReadPaired(); };
-        t.Start();
+        ShowBluetooth(_bt.State);
+        if (_pendingTimer == null)
+        {
+            _pendingTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _pendingTimer.Tick += (_, _) => { if (_closed) { _pendingTimer?.Stop(); _pendingTimer = null; } else ReadPaired(); };
+            _pendingTimer.Start();
+        }
+        ReadPaired();
+    }
+
+    /// <summary>A small turning ring, where the Connect button was.</summary>
+    private FrameworkElement Spinner()
+    {
+        var ring = new Path
+        {
+            Data = Geometry.Parse("M8 1.5a6.5 6.5 0 1 1 -6.5 6.5"), Stroke = _sub, StrokeThickness = 1.8,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Width = 16, Height = 16,
+            RenderTransformOrigin = new Point(0.5, 0.5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+        };
+        var turn = new RotateTransform();
+        ring.RenderTransform = turn;
+        if (Motion.Current != Motion.Level.Off)
+        {
+            // The list is drawn again every second while it waits: start where the last ring was, so it doesn't jump.
+            double from = DateTime.Now.TimeOfDay.TotalMilliseconds % 900 / 900 * 360;
+            turn.BeginAnimation(RotateTransform.AngleProperty,
+                new System.Windows.Media.Animation.DoubleAnimation(from, from + 360, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+        }
+        System.Windows.Automation.AutomationProperties.SetName(ring, "Working");
+        return ring;
     }
 
     /// <summary>What the list knows is connected goes to the Bluetooth row on the main page too.</summary>

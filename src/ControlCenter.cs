@@ -52,6 +52,7 @@ internal sealed partial class ControlCenter
     private Slider _display = null!, _sound = null!;
     private FrameworkElement? _displayBox;
     private TextBlock _outputName = null!;
+    private readonly ContentControl _outputIcon = new() { Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center, Focusable = false, IsTabStop = false };
     private Path _outputChevron = null!;
     private StackPanel _outputList = null!;
     private readonly StackPanel _main = new() { Margin = new Thickness(5) };
@@ -335,6 +336,7 @@ internal sealed partial class ControlCenter
     {
         _outputName.MaxWidth = nameMax;
         var chipRow = new StackPanel { Orientation = Orientation.Horizontal };
+        chipRow.Children.Add(_outputIcon);
         chipRow.Children.Add(_outputName);
         chipRow.Children.Add(_outputChevron);
         var normal = Theme.Brush(Theme.WithAlpha(_t.Fg, 0.10));
@@ -610,7 +612,9 @@ internal sealed partial class ControlCenter
     /// <summary>Bluetooth's row: the connected device's name when it's on (and how many more), like macOS.</summary>
     private void ShowBluetooth(SwitchState s)
     {
-        if (s == SwitchState.On && _lastBtNames.Count > 0)
+        if (s == SwitchState.On && _pending.Values.Where(p => p.connect).Select(p => p.name).FirstOrDefault() is { } connecting)
+            _bt.Show(s, "Connecting to " + connecting + "…");
+        else if (s == SwitchState.On && _lastBtNames.Count > 0)
             _bt.Show(s, _lastBtNames[0] + (_lastBtNames.Count > 1 ? $" +{_lastBtNames.Count - 1}" : ""));
         else ShowSimple(_bt, s);
     }
@@ -709,7 +713,7 @@ internal sealed partial class ControlCenter
             bool muted = _hub.Audio.Muted;
             _sound.Track.Opacity = level < 0 ? 0.5 : 1;
             _sound.Value = Math.Max(0, level);
-            _sound.SetIcon(VolumeIcon(muted ? 0 : Math.Max(0, level)));
+            _sound.SetIcon(VolumeIcon(Math.Max(0, level), muted));
         }
         catch (Exception ex) { SystemControls.LogOnce("control center volume", ex); }
     }
@@ -721,12 +725,16 @@ internal sealed partial class ControlCenter
         {
             _hub.Audio.Level = v;
             if (v == 0 && !_hub.Audio.Muted) _hub.Audio.Muted = true;
-            _sound.SetIcon(VolumeIcon(v));
+            _sound.SetIcon(VolumeIcon(v, v == 0));
         }
         catch (Exception ex) { SystemControls.LogOnce("control center volume set", ex); }
     }
 
-    private static string VolumeIcon(int level) => level <= 0 ? Icons.Mute : level < 50 ? Icons.Volume : Icons.VolumeLoud;
+    /// <summary>The kind of output the sound goes to, if the sound icon is to show it.</summary>
+    private AudioOutputs.Kind OutputKind(string? id = null) =>
+        _hub.Settings.SoundOutputIcon && _lastOutputs.FirstOrDefault(d => d.Id == (id ?? _lastDefault)) is { } d ? d.Kind : AudioOutputs.Kind.Speakers;
+
+    private string VolumeIcon(int level, bool muted) => AudioOutputs.Icon(OutputKind(), level, muted);
 
     private string _outputsKey = "";
 
@@ -734,9 +742,12 @@ internal sealed partial class ControlCenter
     {
         var current = list.FirstOrDefault(d => d.Id == def);
         _outputName.Text = current?.Name ?? (_firstRead ? "…" : "None");
+        var kind = OutputKind(def);
+        _outputIcon.Content = current == null || kind == AudioOutputs.Kind.Speakers ? null : Icons.Line(AudioOutputs.Icon(kind, 100, false), 12, _sub, 1.6);
+        if (!_sound.Dragging) ShowVolume();
         _outputName.ToolTip = current?.Name;
         ShowSource();
-        string key = def + "|" + string.Join("|", list.Select(d => d.Id + "=" + d.Name));
+        string key = def + "|" + _hub.Settings.SoundOutputIcon + "|" + string.Join("|", list.Select(d => d.Id + "=" + d.Name + "=" + d.Kind));
         if (key == _outputsKey) return;
         _outputsKey = key;
         _outputList.Children.Clear();
@@ -746,13 +757,23 @@ internal sealed partial class ControlCenter
 
     private UIElement OutputRow(AudioOutputs.Device d, bool isDefault)
     {
+        // Like the canvas: the device's icon, its name, and a tick on the one playing.
+        bool icons = _hub.Settings.SoundOutputIcon;
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (icons)
+        {
+            var ic = Icons.Line(AudioOutputs.Icon(d.Kind, 100, false), 14, isDefault ? _fg : _sub, 1.6);
+            ic.HorizontalAlignment = HorizontalAlignment.Center;
+            g.Children.Add(ic);
+        }
         if (isDefault)
         {
             var tick = Icons.Line(MenuIcons.Check, 13, _fg, 2.2);
             tick.HorizontalAlignment = HorizontalAlignment.Center;
+            if (icons) { tick.Margin = new Thickness(6, 0, 0, 0); Grid.SetColumn(tick, 2); }
             g.Children.Add(tick);
         }
         var name = Ui.Text(d.Name, _fg, 12);

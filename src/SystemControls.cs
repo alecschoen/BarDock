@@ -551,7 +551,28 @@ internal static class DisplayBrightness
 /// <summary>The sound outputs (speakers, headphones…) and which one Windows uses.</summary>
 internal static class AudioOutputs
 {
-    public sealed record Device(string Id, string Name);
+    /// <summary>What kind of thing the sound comes out of, for its icon.</summary>
+    public enum Kind { Speakers, Headphones, Headset, Earbuds, BluetoothSpeaker, Screen }
+
+    public sealed record Device(string Id, string Name, Kind Kind = Kind.Speakers);
+
+    /// <summary>The icon for sound going to <paramref name="kind"/>. Speakers show the level in their waves;
+    /// anything else is drawn as itself, crossed out when muted.</summary>
+    public static string Icon(Kind kind, int level, bool muted)
+    {
+        bool silent = muted || level <= 0;
+        string? device = kind switch
+        {
+            Kind.Headphones => Icons.Headphones,
+            Kind.Headset => Icons.Headset,
+            Kind.Earbuds => Icons.Earbuds,
+            Kind.BluetoothSpeaker => Icons.BtSpeaker,
+            Kind.Screen => Icons.Screen,
+            _ => null,
+        };
+        if (device != null) return silent ? device + Icons.Slash : device;
+        return silent ? Icons.Mute : level > 60 ? Icons.VolumeLoud : Icons.Volume;
+    }
 
     // Created by CLSID, not through a [ComImport] class: the enumerator is one shared object, and a typed class in
     // two places makes whichever runs second fail its cast.
@@ -562,6 +583,57 @@ internal static class AudioOutputs
     {
         [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection? devices);
         [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice? device);
+        [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice? device);
+        [PreserveSig] int RegisterEndpointNotificationCallback(IMMNotificationClient client);
+        [PreserveSig] int UnregisterEndpointNotificationCallback(IMMNotificationClient client);
+    }
+
+    [ComImport, Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMNotificationClient
+    {
+        [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string id, int state);
+        [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string id);
+        [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string id);
+        [PreserveSig] int OnDefaultDeviceChanged(int flow, int role, [MarshalAs(UnmanagedType.LPWStr)] string? id);
+        [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string id, PROPERTYKEY key);
+    }
+
+    /// <summary>Hears Windows change its sound output. Called on one of Windows' threads.</summary>
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    private sealed class Listener : IMMNotificationClient
+    {
+        public int OnDeviceStateChanged(string id, int state) => 0;
+        public int OnDeviceAdded(string id) => 0;
+        public int OnDeviceRemoved(string id) => 0;
+        public int OnDefaultDeviceChanged(int flow, int role, string? id)
+        {
+            if (flow == eRender && role == eMultimedia) try { DefaultChanged?.Invoke(); } catch { }
+            return 0;
+        }
+        public int OnPropertyValueChanged(string id, PROPERTYKEY key) => 0;
+    }
+
+    /// <summary>Windows switched its sound output (headphones plugged in, earbuds connected, picked in Settings).
+    /// Raised on one of Windows' threads: hand it to the UI thread before touching anything.</summary>
+    public static event Action? DefaultChanged;
+
+    private static object? _watchEnum;
+    private static Listener? _listener;
+
+    /// <summary>True once Windows tells BarDock about output changes; until then, look now and then.</summary>
+    public static bool Watching => _listener != null;
+
+    /// <summary>Start hearing output changes (once; call on the UI thread).</summary>
+    public static void Watch()
+    {
+        if (_listener != null) return;
+        try
+        {
+            var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
+            var l = new Listener();
+            if (en.RegisterEndpointNotificationCallback(l) == 0) { _watchEnum = en; _listener = l; }
+        }
+        catch (Exception ex) { SystemControls.LogOnce("audio watch", ex); }
     }
 
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -623,8 +695,10 @@ internal static class AudioOutputs
         [PreserveSig] int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string device, int visible);
     }
 
-    private const int eRender = 0, eMultimedia = 1, DEVICE_STATE_ACTIVE = 1, VT_LPWSTR = 31;
+    private const int eRender = 0, eMultimedia = 1, DEVICE_STATE_ACTIVE = 1, VT_LPWSTR = 31, VT_UI4 = 19;
     private static readonly Guid FriendlyNameFmt = new("A45C254E-DF1C-4EFD-8020-67D146A850E0"); // PKEY_Device_FriendlyName
+    private static readonly Guid FormFactorFmt = new("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E");   // PKEY_AudioEndpoint_FormFactor, pid 0
+    private static readonly Guid DeviceOnFmt = new("B3F8FA53-0004-438E-9003-51A46E139BFC");     // pid 2: the device under the endpoint, like {1}.BTHENUM\…
 
     /// <summary>The active outputs and the id of the default one. Call it on the UI thread, where the volume is read too.</summary>
     public static (List<Device> list, string? defaultId) List()
@@ -640,19 +714,66 @@ internal static class AudioOutputs
             for (uint i = 0; i < n; i++)
             {
                 if (all.Item(i, out var dev) != 0 || dev == null || dev.GetId(out var devId) != 0 || devId == null) continue;
-                list.Add(new Device(devId, Name(dev) ?? "Speakers"));
+                list.Add(Describe(dev, devId));
             }
         }
         catch (Exception ex) { SystemControls.LogOnce("audio outputs", ex); }
         return (list, def);
     }
 
-    private static string? Name(IMMDevice dev)
+    /// <summary>The output Windows plays to now, or null if there is none. On the UI thread, like <see cref="List"/>.</summary>
+    public static Device? Default()
     {
-        if (dev.OpenPropertyStore(0 /* STGM_READ */, out var store) != 0 || store == null) return null;
-        var key = new PROPERTYKEY { fmtid = FriendlyNameFmt, pid = 14 };
+        try
+        {
+            var en = (IMMDeviceEnumerator)Activator.CreateInstance(EnumeratorType!)!;
+            if (en.GetDefaultAudioEndpoint(eRender, eMultimedia, out var d) != 0 || d == null || d.GetId(out var id) != 0 || id == null) return null;
+            return Describe(d, id);
+        }
+        catch (Exception ex) { SystemControls.LogOnce("audio default", ex); return null; }
+    }
+
+    private static Device Describe(IMMDevice dev, string id)
+    {
+        if (dev.OpenPropertyStore(0 /* STGM_READ */, out var store) != 0 || store == null) return new Device(id, "Speakers");
+        string name = Text(store, FriendlyNameFmt, 14) ?? "Speakers";
+        return new Device(id, name, KindOf(Number(store, FormFactorFmt, 0), Text(store, DeviceOnFmt, 2), name));
+    }
+
+    /// <summary>
+    /// Windows' form factor says headphones, headset, speakers or a screen (HDMI, DisplayPort). For Bluetooth it
+    /// comes from the device's own class, so a Bluetooth loudspeaker says Speakers. Earbuds say Headphones like any
+    /// other, so they're told apart by name.
+    /// </summary>
+    internal static Kind KindOf(uint? formFactor, string? under, string name)
+    {
+        bool bluetooth = under != null && under.Contains("BTH", StringComparison.OrdinalIgnoreCase);
+        bool buds = name.Contains("buds", StringComparison.OrdinalIgnoreCase) || name.Contains("pods", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("earphone", StringComparison.OrdinalIgnoreCase);
+        switch (formFactor)
+        {
+            case 3: return bluetooth && buds ? Kind.Earbuds : Kind.Headphones;           // Headphones
+            case 5 or 6: return bluetooth && buds ? Kind.Earbuds : Kind.Headset;         // Headset, Handset
+            case 9: return Kind.Screen;                                                   // DigitalAudioDisplayDevice
+            default:
+                if (bluetooth) return buds ? Kind.Earbuds : Kind.BluetoothSpeaker;       // a Bluetooth loudspeaker
+                return Kind.Speakers;
+        }
+    }
+
+    private static string? Text(IPropertyStore store, Guid fmt, int pid)
+    {
+        var key = new PROPERTYKEY { fmtid = fmt, pid = pid };
         if (store.GetValue(ref key, out var pv) != 0) return null;
         try { return pv.vt == VT_LPWSTR && pv.p != IntPtr.Zero ? Marshal.PtrToStringUni(pv.p) : null; }
+        finally { PropVariantClear(ref pv); }
+    }
+
+    private static uint? Number(IPropertyStore store, Guid fmt, int pid)
+    {
+        var key = new PROPERTYKEY { fmtid = fmt, pid = pid };
+        if (store.GetValue(ref key, out var pv) != 0) return null;
+        try { return pv.vt == VT_UI4 ? (uint)(pv.p.ToInt64() & 0xFFFFFFFF) : null; }
         finally { PropVariantClear(ref pv); }
     }
 

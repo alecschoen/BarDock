@@ -110,6 +110,14 @@ internal static class Icons
     public const string Volume = "M4 9h4l5-4v14l-5-4H4z M16.5 8.5a5 5 0 0 1 0 7";
     public const string VolumeLoud = "M4 9h4l5-4v14l-5-4H4z M16.5 8.5a5 5 0 0 1 0 7 M19 6a8.5 8.5 0 0 1 0 12";
     public const string Mute = "M4 9h4l5-4v14l-5-4H4z M17 9l5 6M22 9l-5 6";
+    // Where the sound goes, when it isn't the speakers (the canvas's board 14, style A).
+    public const string Headphones = "M4 17v-5a8 8 0 0 1 16 0v5 M4 14h2.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z M20 14h-2.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H19a1 1 0 0 0 1-1z";
+    public const string Headset = "M4 16v-4a8 8 0 0 1 16 0v4 M4 12.5h2.5a1 1 0 0 1 1 1v3.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z M20 12.5h-2.5a1 1 0 0 0-1 1v3.5a1 1 0 0 0 1 1H19a1 1 0 0 0 1-1z M6 18c0 2.2 2 3.5 5 3.5h1";
+    public const string Earbuds = "M8 4a3.3 3.3 0 1 0 0 6.6a3.3 3.3 0 1 0 0-6.6z M9.6 10.2V18.5a1.4 1.4 0 0 1-2.8 0V10.5 M16 4a3.3 3.3 0 1 1 0 6.6a3.3 3.3 0 1 1 0-6.6z M14.4 10.2V18.5a1.4 1.4 0 0 0 2.8 0V10.5";
+    public const string BtSpeaker = "M7 2.5h10a2.5 2.5 0 0 1 2.5 2.5v14a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 19V5A2.5 2.5 0 0 1 7 2.5z M12 10.5a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 5.5v.5";
+    public const string Screen = "M4 4.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15V6A1.5 1.5 0 0 1 4 4.5z M8.5 20.5h7M12 16.5v4 M7.5 9.2h1.8l2.2-1.7v6l-2.2-1.7H7.5z M14 8.6a3 3 0 0 1 0 3.8";
+    /// <summary>Drawn across a device to say it's muted.</summary>
+    public const string Slash = " M3.5 3.5l17 17";
     public const string Search = "M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M20 20l-4.5-4.5";
     public const string Bell = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0";
     public const string Music = "M9 18V5l11-2v13 M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M14 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";

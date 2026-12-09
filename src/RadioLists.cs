@@ -431,19 +431,34 @@ internal static class BtDevices
     /// (the device may well have switched anyway: read the list again to see).</summary>
     public static async Task<bool?> SetConnectedAsync(Device d, bool connect)
     {
-        if (WifiNetworks.Fake) { await Task.Delay(1000); return true; }
+        if (WifiNetworks.Fake)
+        {
+            // Like a real headset: Windows takes the request at once, the device follows a few seconds later.
+            // The game controller never answers, to show what happens then.
+            await Task.Delay(300);
+            if (d.Id != "g") FakeSwitchAt[d.Id] = (connect, DateTime.Now.AddSeconds(4));
+            return true;
+        }
         var task = BtAudio.SetConnectedAsync(d.Container, connect);
         if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(12))) == task) return await task;
         SystemControls.LogOnce("bluetooth " + (connect ? "connect" : "disconnect"), new TimeoutException("no answer after 12 s"));
         return null;
     }
 
-    private static List<Device> FakePaired() => new()
+    private static readonly Dictionary<string, (bool on, DateTime at)> FakeSwitchAt = new();
+
+    private static List<Device> FakePaired()
     {
-        new("h", "Headphones", true, 80, Kind.Audio, Guid.NewGuid(), true),
-        new("k", "Keyboard", true, 55, Kind.Input, Guid.NewGuid(), false),
-        new("g", "Game controller", false, null, Kind.Other, Guid.NewGuid(), true),
-    };
+        bool On(string id, bool start) => FakeSwitchAt.TryGetValue(id, out var f) ? (DateTime.Now >= f.at ? f.on : !f.on) : start;
+        Device D(string id, string name, bool start, int bat, Kind kind, bool can) =>
+            new(id, name, On(id, start), On(id, start) ? bat : null, kind, Guid.Empty, can);
+        return new()
+        {
+            D("h", "Headphones", true, 80, Kind.Audio, true),
+            D("k", "Keyboard", true, 55, Kind.Input, false),
+            D("g", "Game controller", false, 0, Kind.Other, true),
+        };
+    }
 }
 
 /// <summary>

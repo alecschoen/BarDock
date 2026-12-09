@@ -96,6 +96,8 @@ internal sealed partial class TopBar : Window
     private DateTime _musicSeenAt = DateTime.MinValue;
     private const double MusicGraceSec = 3;
     private int _lastVol = -2; private bool _lastMute;
+    // Where the sound goes, for its icon; known after the first look.
+    private AudioOutputs.Kind _outKind; private string? _outId; private bool _outKnown;
 
     private readonly FrameworkElement _idleC, _musicC, _volC, _idleE, _musicE;
     private FrameworkElement? _shown;
@@ -305,8 +307,11 @@ internal sealed partial class TopBar : Window
             // The gap between songs is over and nothing started: now drop back to the clock.
             if (_mode == Mode.Music && !_hub.Media.IsPlaying && (DateTime.Now - _musicSeenAt).TotalSeconds >= MusicGraceSec) UpdateIsland();
         };
-        _slow.Tick += (_, _) => { UpdateStatus(); UpdateDesktops(); };
+        _slow.Tick += (_, _) => { UpdateStatus(); UpdateDesktops(); if (!AudioOutputs.Watching) ReadOutput(); };
         _hub.Changed += OnHubChanged;
+        AudioOutputs.Watch();
+        AudioOutputs.DefaultChanged += OnOutputChanged;
+        ReadOutput();
         BuildExtras();
         _hub.Media.Changed += UpdateIsland;
 
@@ -633,6 +638,7 @@ internal sealed partial class TopBar : Window
     /// <summary>Start or stop showing brightness changes, to match the setting. Windows tells the bar when the
     /// display's brightness changes (a laptop's keys, Windows' own slider); BarDock's own changes come as an event.</summary>
     internal void ApplyBrightness() => WatchBrightness(_s.BrightnessIsland);
+    internal void ApplySoundOutput() => UpdateVolumeIcon();
 
     private void WatchBrightness(bool on)
     {
@@ -878,10 +884,34 @@ internal sealed partial class TopBar : Window
         PollVolume();
     }
 
+    // Windows' thread: come over to this one.
+    private void OnOutputChanged() => Dispatcher.BeginInvoke(new Action(() => ReadOutput()));
+
+    /// <summary>
+    /// Which output Windows plays to, for the sound icon. When it moves (headphones plugged in, earbuds
+    /// connected), the clock shows the new device and its level for a moment, without its name.
+    /// </summary>
+    private void ReadOutput()
+    {
+        var d = AudioOutputs.Default();
+        if (_outKnown && d?.Id == _outId) return;
+        bool moved = _outKnown && d != null;
+        _outId = d?.Id; _outKind = d?.Kind ?? AudioOutputs.Kind.Speakers; _outKnown = true;
+        _hub.Audio.Forget();
+        if (moved) Log.Write($"sound output: now {d!.Kind}");
+        if (moved && _lastVol != -2) { _lastVol = _hub.Audio.Level; _lastMute = _hub.Audio.Muted; }
+        UpdateVolumeIcon();
+        if (moved && _s.SoundOutputIsland)
+        {
+            _volumeShownAt = DateTime.Now;
+            UpdateIsland();
+        }
+    }
+
     private void UpdateVolumeIcon()
     {
         int v = _lastVol < 0 ? 0 : _lastVol;
-        string icon = _lastMute || v == 0 ? Icons.Mute : v > 60 ? Icons.VolumeLoud : Icons.Volume;
+        string icon = AudioOutputs.Icon(_s.SoundOutputIcon ? _outKind : AudioOutputs.Kind.Speakers, v, _lastMute);
         _volIcon.Content = Icons.Line(icon, 16, _fg, 1.7);
         _volCIcon.Content = Icons.Line(icon, 16, _fg, 1.7);
         _levelBright = false;
@@ -1240,6 +1270,7 @@ internal sealed partial class TopBar : Window
         WatchBrightness(false);
         // Let go of everything shared, so a bar that's closed (a screen unplugged, the look changed) stops for good.
         _hub.Changed -= OnHubChanged;
+        AudioOutputs.DefaultChanged -= OnOutputChanged;
         _hub.Media.Changed -= UpdateIsland;
         if (_trayWatched != null) _trayWatched.Changed -= FillTray;
         _clock.Stop(); _fast.Stop(); _slow.Stop(); _hoverTimer.Stop();

@@ -54,6 +54,10 @@ internal sealed class Settings
     public bool DockShowRunning { get; set; } = true;
     /// <summary>The clock island shows the brightness when it changes, like it does the volume.</summary>
     public bool BrightnessIsland { get; set; } = true;
+    /// <summary>The sound icon turns into the headphones, earbuds or screen the sound goes to.</summary>
+    public bool SoundOutputIcon { get; set; } = true;
+    /// <summary>When the sound moves to another device, the clock shows it and its level for a moment.</summary>
+    public bool SoundOutputIsland { get; set; } = true;
     /// <summary>BarDock answers the keyboard's volume keys itself, so Windows' own volume pop-up stays away.</summary>
     public bool VolumeKeys { get; set; } = true;
     /// <summary>A divider between the pinned apps and the open ones that aren't pinned.</summary>
