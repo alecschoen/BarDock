@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -60,6 +61,8 @@ internal static class Updater
     {
         _s = s;
         CleanUp();
+        LoadWhatInstallNeeds();
+        ResumeAfterRestart();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
         _timer.Tick += (_, _) =>
         {
@@ -67,6 +70,59 @@ internal static class Updater
             if (_s.CheckForUpdates) _ = CheckAsync(offer: true);
         };
         _timer.Start();
+    }
+
+    /// <summary>
+    /// Load the parts of .NET that installing uses now, while they're surely there. The small download runs on
+    /// the .NET installed in Windows, and Windows Update replaces that (removing the old files) while BarDock
+    /// keeps running; a part first needed afterwards is then missing ("Could not load … System.IO.Compression").
+    /// Loaded parts stay put, as Windows can't delete a file in use.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void LoadWhatInstallNeeds()
+    {
+        try
+        {
+            foreach (var t in new[] { typeof(ZipFile), typeof(ZipArchive), typeof(SHA256), typeof(FileVersionInfo), typeof(HttpClient), typeof(JsonDocument) })
+                _ = t.Assembly.FullName;
+        }
+        catch (Exception ex) { Log.Write("update: preload: " + ex.Message); }
+    }
+
+    // Written before restarting to finish an update that a missing .NET file stopped; read (once) on the next start.
+    private static bool _resumed;
+    private static string ResumeFile => Path.Combine(Settings.Folder, "update-after-restart");
+
+    /// <summary>A part of .NET was gone (see <see cref="LoadWhatInstallNeeds"/>): a fresh start finds the new ones.</summary>
+    private static bool RuntimeFileMissing(Exception? ex)
+    {
+        for (; ex != null; ex = ex.InnerException)
+            // An assembly that won't load names itself like "System.IO.Compression, Version=10.0.0.0, …".
+            if (ex is FileNotFoundException { FileName: { } n } && n.Contains("Version=") || ex is FileLoadException) return true;
+        return false;
+    }
+
+    /// <summary>Carry on with the update a missing .NET file stopped before the restart.</summary>
+    private static void ResumeAfterRestart()
+    {
+        string? want;
+        try
+        {
+            if (!File.Exists(ResumeFile)) return;
+            want = File.ReadAllText(ResumeFile).Trim();
+            File.Delete(ResumeFile);
+            _resumed = true; // once only, so a second failure can't loop
+        }
+        catch { return; }
+        Log.Write("update: carrying on with " + want + " after the restart");
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        t.Tick += async (_, _) =>
+        {
+            t.Stop();
+            await CheckAsync(offer: false);
+            if (Available is { } r && Show(r.Version) == want) Install(r);
+        };
+        t.Start();
     }
 
     /// <summary>The switch in Settings changed.</summary>
@@ -222,6 +278,26 @@ internal static class Updater
                 try { File.Copy(readme, Path.Combine(dir, "README.md"), true); } catch { }
             Log.Write($"update: {Show(Current)} → {Show(r.Version)}, restarting");
             App.Current_.Restart(exe);
+        }
+        catch (Exception ex) when (RuntimeFileMissing(ex) && !_resumed)
+        {
+            // Windows updated .NET under this running copy. A restart picks up the new one and carries on.
+            Log.Write("update: a .NET file is missing (" + ex.Message + "); restarting to finish");
+            note.Text = "Restarting to finish…";
+            m.Relayout();
+            try
+            {
+                File.WriteAllText(ResumeFile, Show(r.Version));
+                string? exe = Environment.ProcessPath;
+                if (exe != null && File.Exists(exe)) App.Current_.Restart(exe);
+                else throw new FileNotFoundException("BarDock.exe isn't where it was");
+            }
+            catch (Exception ex2)
+            {
+                Log.Write("update: restart: " + ex2.Message);
+                note.Text = "Couldn't update. Quit BarDock and open it again, then update.";
+                Status = note.Text;
+            }
         }
         catch (Exception ex)
         {
