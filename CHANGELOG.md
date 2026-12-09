@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.2
+
+- **Settings preview:** the screen's rounded corners and edge now hold for
+  everything in it; the bar floats inside it with rounded ends; and
+  magnify works like the real dock: the icons grow up out of the dock
+  instead of making it taller.
+
 ## 0.16.1
 
 - **Updating works after Windows updates .NET:** if Windows Update replaced

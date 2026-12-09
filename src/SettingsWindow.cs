@@ -186,7 +186,7 @@ internal sealed partial class SettingsWindow : Window
         head.MouseLeftButtonDown += DragWindow;
 
         _preview.Height = 200;
-        _preview.CornerRadius = new CornerRadius(12);
+        _preview.CornerRadius = new CornerRadius(PreviewRadius);
         _preview.Margin = new Thickness(28, 0, 28, 0);
         _preview.Background = Theme.Brush(Color.FromRgb(0x34, 0x43, 0x5C));
         _preview.ClipToBounds = true;
@@ -827,6 +827,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly List<(FrameworkElement Icon, double Size)> _pvIcons = new();
     private double _pvDockHidden;   // how far down the dock waits when it hides always (0 when it doesn't)
     private int _pvOver = -1;
+    private const double PreviewRadius = 12;
 
     /// <summary>
     /// A small bar and dock drawn from the settings as they are now (not as BarDock was started). Click a part to
@@ -856,6 +857,10 @@ internal sealed partial class SettingsWindow : Window
         _pvIcons.Clear();
         _pvOver = -1;
         var g = new Grid();
+        // Everything in the screen follows its rounded corners (a Border's own clip is square).
+        var screenClip = new RectangleGeometry { RadiusX = PreviewRadius, RadiusY = PreviewRadius };
+        g.Clip = screenClip;
+        g.SizeChanged += (_, e) => screenClip.Rect = new Rect(e.NewSize);
 
         // A wallpaper: a warm sky with a few soft shapes, so the glass has something to show.
         var sky = new LinearGradientBrush { StartPoint = new Point(0.4, 0), EndPoint = new Point(0.6, 1) };
@@ -973,9 +978,11 @@ internal sealed partial class SettingsWindow : Window
         DockPanel.SetDock(right, System.Windows.Controls.Dock.Right);
         barRow.Children.Add(right);
         barRow.Children.Add(left);
+        // It sits inside the screen with a little room around it and rounded ends, clear of the screen's corners.
         _pvBar = new Border
         {
             Height = 24, VerticalAlignment = VerticalAlignment.Top, Background = barBg, Child = barRow,
+            Margin = new Thickness(6, 6, 6, 0), CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Cursor = live ? Cursors.Hand : null,
         };
         if (live)
@@ -1014,6 +1021,13 @@ internal sealed partial class SettingsWindow : Window
                 g.Children.Add(hit);
                 _pvCorners.Add((spot, corner));
             }
+
+        // A fine edge round the screen, on its rounded corners.
+        g.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(PreviewRadius), BorderThickness = new Thickness(1), IsHitTestVisible = false,
+            BorderBrush = Theme.Brush(light ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(46, 255, 255, 255)),
+        });
 
         // The label that says where a click goes.
         _pvChipText = Ui.Text("", Brushes.White, 11);
@@ -1067,12 +1081,12 @@ internal sealed partial class SettingsWindow : Window
         double size = Math.Round(_s.DockIconSize * 0.55), dockBottom = _s.HideTaskbar ? 8 : 26;
         (_pvChip.HorizontalAlignment, _pvChip.VerticalAlignment, _pvChip.Margin) = _pvHover switch
         {
-            "tray" => (HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 30, 44, 0)),
+            "tray" => (HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 36, 50, 0)),
             "dock" => (HorizontalAlignment.Center, VerticalAlignment.Bottom, new Thickness(0, 0, 0, dockBottom + size * 1.5 + 22)),
             "screens" => (_pvCorner.H, _pvCorner.V, new Thickness(
-                _pvCorner.H == HorizontalAlignment.Left ? 26 : 0, _pvCorner.V == VerticalAlignment.Top ? 30 : 0,
+                _pvCorner.H == HorizontalAlignment.Left ? 26 : 0, _pvCorner.V == VerticalAlignment.Top ? 36 : 0,
                 _pvCorner.H == HorizontalAlignment.Right ? 26 : 0, _pvCorner.V == VerticalAlignment.Bottom ? 10 : 0)),
-            _ => (HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(10, 30, 0, 0)),
+            _ => (HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(12, 36, 0, 0)),
         };
         _pvChip.Visibility = Visibility.Visible;
     }
@@ -1126,16 +1140,27 @@ internal sealed partial class SettingsWindow : Window
             else if (_s.DockMotion == "springy") k = dist == 0 ? 1.15 : 1;
             else if (_s.DockMotion == "lift") lift = dist == 0 ? 0.2 : 0;
             else lift = dist == 0 ? 0.2 : dist == 1 ? 0.07 : 0;
+            // Like the real dock: it gets wider to make room, but not taller; the icon grows up out of it.
             double sz = Math.Round(size * k);
-            if (icon.RenderTransform is not TranslateTransform t) icon.RenderTransform = t = new TranslateTransform();
+            var slot = icon.Parent as FrameworkElement;
+            if (icon.RenderTransform is not TransformGroup tg)
+            {
+                tg = new TransformGroup { Children = { new ScaleTransform(), new TranslateTransform() } };
+                icon.RenderTransform = tg;
+                icon.RenderTransformOrigin = new Point(0.5, 1);
+            }
+            var sc = (ScaleTransform)tg.Children[0];
+            var t = (TranslateTransform)tg.Children[1];
             if (!animate)
             {
-                icon.Width = icon.Height = sz;
+                if (slot != null) slot.Width = sz;
+                sc.ScaleX = sc.ScaleY = k;
                 t.Y = -size * lift;
                 continue;
             }
-            icon.BeginAnimation(WidthProperty, new DoubleAnimation(sz, dur) { EasingFunction = ease });
-            icon.BeginAnimation(HeightProperty, new DoubleAnimation(sz, dur) { EasingFunction = ease });
+            slot?.BeginAnimation(WidthProperty, new DoubleAnimation(sz, dur) { EasingFunction = ease });
+            sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(k, dur) { EasingFunction = ease });
+            sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(k, dur) { EasingFunction = ease });
             t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-size * lift, TimeSpan.FromMilliseconds(_s.DockMotion == "springy" ? 260 : 180))
                 { EasingFunction = new Motion.Curve(Motion.Grow) });
         }
@@ -1145,7 +1170,9 @@ internal sealed partial class SettingsWindow : Window
     {
         var col = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(i == 0 ? 0 : 3, 0, 3, 0) };
         icon.HorizontalAlignment = HorizontalAlignment.Center;
-        col.Children.Add(icon);
+        icon.VerticalAlignment = VerticalAlignment.Bottom;
+        // The slot keeps the dock's height; magnify widens it and scales the icon up over the dock's top.
+        col.Children.Add(new Grid { Width = icon.Width, Height = icon.Height, Children = { icon } });
         col.Children.Add(new Ellipse { Width = 3, Height = 3, Margin = new Thickness(0, 2, 0, 0), Fill = dot ?? Brushes.Transparent });
         return col;
     }
