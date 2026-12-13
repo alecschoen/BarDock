@@ -209,12 +209,9 @@ and costing nothing while off:
 
 - Windows 11 (x64). It may run on recent Windows 10, but is built and tested
   on 11.
-- The installer and the small zip need the free
-  [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0).
-  The installer fetches it if it's missing; with the small zip, Windows offers
-  to download it the first time you start BarDock.exe. The full zip includes
-  .NET.
-- To build: the .NET 10 SDK, on Windows or Linux.
+- Nothing else: from 0.17, BarDock is one program and needs no .NET.
+- To build the code in this repository: the .NET 10 SDK, on Windows or Linux
+  (see [Building](#building)).
 
 ## Getting it
 
@@ -222,8 +219,7 @@ Download it from [Releases](../../releases), or build it yourself (below).
 
 **The installer**, `BarDock-<version>-setup.exe`, installs BarDock for your
 account only, without admin, in `%LOCALAPPDATA%\Programs\BarDock`. It adds
-BarDock to Start, can start it when you sign in, and fetches .NET if it's
-missing (Windows asks permission for that). Uninstall it from Windows'
+BarDock to Start and can start it when you sign in. Uninstall it from Windows'
 **Settings → Apps**; your settings stay.
 
 **Or a zip**, if you'd rather not install:
@@ -242,8 +238,7 @@ When a new release is out, a small card under the bar offers it:
 keyboard from what you're doing, and clicking anywhere else puts it away. The
 bar's menu and **Settings → General** keep offering it until you update.
 
-Updating downloads the same kind of zip you have (full or small; installed
-copies take the small one), checks it
+Updating downloads the release's zip, checks it
 against the release's SHA-256 list, swaps the exe and restarts BarDock. Keep
 BarDock in a folder you can write to; in a read-only folder such as
 `C:\Program Files` it opens the download page instead.
@@ -255,6 +250,10 @@ the taskbar back. If the bar is gone but the taskbar is still hidden, run
 `BarDock.exe --restore-taskbar`, or restart Explorer from Task Manager.
 
 ## Building
+
+The code here is BarDock up to 0.16, written in C# for .NET. From 0.17 the
+releases are built from a rewrite that needs no .NET, which isn't published
+yet; the C# code below still builds and runs.
 
 ```bash
 Scripts/build.sh          # both zips and the installer

@@ -1,7 +1,27 @@
 # Changelog
 
-## 0.16.2
+## 0.17
 
+- **Rebuilt from the ground up, without .NET:** BarDock is now a single
+  program of about 4 MB that needs nothing else installed. It looks and
+  works as before, and your settings, pinned apps and stacks carry over.
+  Updating from 0.16 works as usual.
+- **Follows Windows' colours as they change:** with the theme on Automatic,
+  the bar, dock and menus turn light or dark the moment Windows does, and
+  the Windows accent colour updates live too.
+- **Doesn't freeze when Windows is slow:** reserving the bar's strip,
+  starting apps, asking File Explorer for its folder, reading a stack's
+  folder, recycling files, opening Settings pages and links, and the Start
+  menu's recent files no longer hold up the bar and dock while Windows
+  takes its time (after waking, during an antivirus scan, with a network
+  folder that doesn't answer).
+- **Holds up over days:** the volume keys keep working after Windows'
+  sound service restarts, the taskbar stays hidden after File Explorer
+  restarts, and memory no longer creeps up over long uptimes.
+- **The Control Center has one layout:** the grid of tiles. The older
+  list layout is gone.
+- **One download from 0.18 on:** this release still has the small zip so
+  copies of 0.16 can update; after it there's one zip.
 - **Settings preview:** the screen's rounded corners and edge now hold for
   everything in it; the bar floats inside it with rounded ends; and
   magnify works like the real dock: the icons grow up out of the dock
