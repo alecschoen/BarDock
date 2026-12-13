@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.1
+
+- **The Control Center changes with Dark mode:** switching Dark mode from
+  its own tile turned what's in the card dark but left the card light, so
+  the text was hard to read until you opened it again. The whole card now
+  turns light or dark at once, and so do other open menus.
+- **One zip:** the release has `BarDock-0.17.1.zip` and the installer;
+  the small zip is gone.
+
 ## 0.17
 
 - **Rebuilt from the ground up, without .NET:** BarDock is now a single
