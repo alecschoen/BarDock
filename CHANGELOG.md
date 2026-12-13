@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.3
+
+- **Desktop dots keep up:** clicking a desktop dot changed its colour, but
+  the wide dot stayed on the old desktop until you moved the mouse. It now
+  moves over straight away. Switching desktops with Ctrl+Win+arrows or Task
+  View also updates the dots as you arrive, instead of a few seconds later.
+
 ## 0.17.2
 
 - **New icons:** the bar, dock, menus, Control Center and Settings now use
