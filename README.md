@@ -419,6 +419,7 @@ Tray hosting uses [ManagedShell](https://github.com/cairoshell/ManagedShell)
 (Apache-2.0), as RetroBar and Cairo do. Calendar links are read with
 [Ical.Net](https://github.com/ical-org/ical.net) (MIT), which uses
 [NodaTime](https://nodatime.org) (Apache-2.0). Weather data comes from
-[Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+[Open-Meteo](https://open-meteo.com) (CC BY 4.0). Icons are from
+[Lucide](https://lucide.dev) (ISC, with MIT for the icons that came from Feather).
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.

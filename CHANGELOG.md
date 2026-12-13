@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.2
+
+- **New icons:** the bar, dock, menus, Control Center and Settings now use
+  [Lucide](https://lucide.dev)'s icons. Things that showed up in two places
+  with two different drawings (Wi-Fi, headphones, folders, the sun and
+  moon) now look the same everywhere, arrows are one size, and icons sit
+  evenly. Start with Windows, Background apps and earbuds got clearer
+  icons.
+- **Wi-Fi and Bluetooth pages come in in order:** the list showed up before
+  the header and links around it. The page now fills in from top to
+  bottom.
+
 ## 0.17.1
 
 - **The Control Center changes with Dark mode:** switching Dark mode from
