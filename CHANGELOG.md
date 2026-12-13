@@ -6,6 +6,10 @@
   program of about 4 MB that needs nothing else installed. It looks and
   works as before, and your settings, pinned apps and stacks carry over.
   Updating from 0.16 works as usual.
+- **Notifications from BarDock** (an extra, off until you turn it on in the
+  setup window or Settings): the bell lists your notifications, and new
+  ones pop up from BarDock instead of Windows' banners, in the top-right
+  corner or out of the clock island.
 - **Follows Windows' colours as they change:** with the theme on Automatic,
   the bar, dock and menus turn light or dark the moment Windows does, and
   the Windows accent colour updates live too.

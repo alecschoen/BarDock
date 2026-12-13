@@ -175,7 +175,9 @@ and costing nothing while off:
   CPU, memory and network speed; a 3D print in the clock island (Bambu Lab,
   Klipper, OctoPrint); File Explorer buttons; window tabs; an app menu; a
   shortcut to hide the bar (out of the way like the dock, or fully); the screen's brightness in the clock island;
-  BarDock's own volume pop-up in place of Windows' one
+  BarDock's own volume pop-up in place of Windows' one; BarDock's own
+  notifications, listed from the bell and popping up in the top-right corner
+  or out of the clock
 - Dock: badges and progress bars, a bounce and an orange dot when an app needs
   you, Lift and Springy motions, recent apps, only this desktop's windows,
   stacks that show their newest file
