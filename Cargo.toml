@@ -1,6 +1,6 @@
 [package]
 name = "bardock-rs"
-version = "0.17.4"
+version = "0.17.5"
 edition = "2021"
 
 [[bin]]

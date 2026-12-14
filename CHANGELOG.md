@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.5
+
+- **The bar keeps its colour when the island opens:** opening the clock
+  island over a window made the whole bar darker or lighter, because the
+  blur picked up the window under the island. The bar now only blurs what's
+  right behind it, and the island blurs what's under it, fading into the
+  bar's glass where the two meet.
+
 ## 0.17.4
 
 - **Smoother glass under the bar:** when the clock island opened or closed,
