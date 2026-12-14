@@ -10,7 +10,8 @@
 //! it changes in the same frame too. Windows blurs what's inside a window's region, all of its box: with the open
 //! island in the same window as the bar, the app under the island showed through the blur of the whole bar. The
 //! strip's window never grows, so the bar only ever blurs what's behind it; the island's glass, below the strip,
-//! fades in over the strip's last rows so the two blurs meet without a line.
+//! fades in over the strip's last rows so the two blurs meet without a line, and so does a little of it over the
+//! bar where the island leaves it (`Glass::Joint`), its ends fading too, so it has no straight sides.
 
 use std::cell::RefCell;
 
@@ -34,9 +35,12 @@ use crate::gfx::{BlurPx, Canvas, Gfx, Rgba};
 use crate::ui::gpu;
 
 /// A piece of glass: a rounded rectangle in the surface's pixels, or path data in DIPs; each with its opacity.
+/// Or where the island leaves the bar: from `x0` to `x1` along the bar's edge at `y`, in pixels, which isn't glass
+/// itself but where the island's glass fades into the bar's (see the module's notes).
 pub enum Glass {
     Px(BlurPx),
     Path(String, f32),
+    Joint { x0: f32, x1: f32, y: f32, opacity: f32 },
 }
 
 pub struct BarSurface {
@@ -154,6 +158,7 @@ impl BarSurface {
                     c.fill_round2(b.x, b.y, b.w, b.h, b.r_top.min(lim), b.r_bottom.min(lim), WHITE.alpha(b.opacity));
                 },
                 Glass::Path(d, o) => if *o > 0.0 { c.offset(0.0, 0.0, scale, || c.path_once(d, Some(WHITE.alpha(*o)), None)) },
+                Glass::Joint { .. } => {}
             };
             // With a strip window, this one has only what reaches below the strip (the open island), fading in
             // over the strip's last rows; the strip has all of it, cut off at its bottom by its window.
@@ -163,9 +168,24 @@ impl BarSurface {
                 Some(cut) => glass.iter().filter(|p| bottom(g, scale, p) > cut + 0.5).collect(),
             };
             let part = RECT { bottom: rows(self.fresh[1]), ..part };
+            let fade = FADE * scale;
             gpu::draw_part(g, &self.mask, 1.0, part, |c| match cut {
                 None => for p in &below { paint(c, p) },
-                Some(cut) => c.layer_ramp(cut - FADE * scale, cut, || for p in &below { paint(c, p) }),
+                Some(cut) => c.layer_ramp(cut - fade, cut, || {
+                    for p in &below { paint(c, p) }
+                    // Over the bar where the island leaves it, its ends fading out too: all of the way across where
+                    // the island's glass meets the bar's edge, so the island's glass has no edge across the fade.
+                    if below.is_empty() { return; }
+                    for p in &glass {
+                        let Glass::Joint { x0, x1, y, opacity } = *p else { continue };
+                        if opacity <= 0.0 || y <= cut - fade { continue; }
+                        let (l, r) = (x0 - fade, x1 + fade);
+                        let e = fade / (r - l).max(1.0);
+                        c.layer_gradient((l, 0.0), (r, 0.0), &[(0.0, 0.0), (e, 1.0), (1.0 - e, 1.0), (1.0, 0.0)], || {
+                            c.fill_rect(l, cut - fade, r - l, y - (cut - fade), WHITE.alpha(opacity));
+                        });
+                    }
+                }),
             }).inspect_err(|e| crate::log(&format!("top bar: glass {part:?}: {e}")))?;
             self.fresh[1] = false;
             if let Some(st) = self.strip.as_mut() {
@@ -202,6 +222,7 @@ impl BarSurface {
                     Glass::Path(d, o) => if *o > 0.005 {
                         if let Some(r) = bounds(g, d) { add(r[0] * scale, r[1] * scale, r[2] * scale, r[3] * scale); }
                     },
+                    Glass::Joint { .. } => {}
                 }
             }
             for e in extra { add(e[0] * scale, e[1] * scale, (e[0] + e[2]) * scale, (e[1] + e[3]) * scale); }
@@ -233,6 +254,7 @@ fn bottom(g: &Gfx, scale: f32, p: &Glass) -> f32 {
     match p {
         Glass::Px(b) => b.y + b.h,
         Glass::Path(d, _) => bounds(g, d).map(|r| r[3] * scale).unwrap_or(f32::MAX),
+        Glass::Joint { .. } => 0.0,
     }
 }
 

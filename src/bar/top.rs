@@ -897,12 +897,16 @@ impl TopBar {
             // The bar, and the island flowing out of it with its sloping walls and round bottom corners.
             blur.push(bp(0.0, 0.0, wpx as f32, bar_px as f32, 0.0, 0.0, k));
             blur.push(Glass::Path(slope_path(w, cx, iw / 2.0, wb / 2.0, bar_y, ih, f_slope, r_slope, 0.0, true), k));
+            // (Where the sloping walls leave the bar: their corners' curves start up to `f_slope` further out.)
+            blur.push(Glass::Joint { x0: (cx - iw / 2.0 - f_slope) * s, x1: (cx + iw / 2.0 + f_slope) * s, y: bar_px as f32, opacity: k });
             let _ = (rcw, lcw, rt_px, rb_px, f);
             return;
         }
         blur.push(bp(ix_px as f32, top_px as f32, iw_px as f32, ih_px as f32, rt_px, rb_px, 1.0));
         if k > 0.005 {
             blur.push(bp(0.0, 0.0, wpx as f32, bar_px as f32, 0.0, 0.0, k));
+            let fo = if f > 0.1 && ih > bar_y { f * s } else { 0.0 };
+            blur.push(Glass::Joint { x0: ix_px as f32 - fo, x1: (ix_px + iw_px) as f32 + fo, y: bar_px as f32, opacity: k });
             // The small inward curves where the island leaves the bar (as `outline` fills them).
             if f > 0.1 && ih > bar_y {
                 let (l, r) = (ix, ix + iw);

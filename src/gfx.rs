@@ -446,15 +446,20 @@ impl<'a> Canvas<'a> {
 
     /// Draw `f` fading in from the top: nothing above `y0`, all of it below `y1`, evenly in between.
     pub fn layer_ramp(&self, y0: f32, y1: f32, f: impl FnOnce()) {
+        self.layer_gradient((0.0, y0), (0.0, y1.max(y0 + 0.01)), &[(0.0, 0.0), (1.0, 1.0)], f);
+    }
+
+    /// Draw `f` faded along the line from `p0` to `p1`: `stops` are (where along it, 0 to 1; how much shows).
+    pub fn layer_gradient(&self, p0: (f32, f32), p1: (f32, f32), stops: &[(f32, f32)], f: impl FnOnce()) {
         // SAFETY: the stops and the brush's properties are locals that outlive the calls that read them; the
         // brush is made on this canvas's own target and lives until the layer it masks is popped; the params
         // are on the stack and the brush taken out of ManuallyDrop afterwards is released exactly once.
         unsafe {
-            let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F::default() },
-                D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }];
+            let stops: Vec<D2D1_GRADIENT_STOP> = stops.iter()
+                .map(|&(at, a)| D2D1_GRADIENT_STOP { position: at, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a } }).collect();
             let Ok(coll) = self.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return f() };
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: D2D_POINT_2F { x: 0.0, y: y0 }, endPoint: D2D_POINT_2F { x: 0.0, y: y1.max(y0 + 0.01) },
+                startPoint: D2D_POINT_2F { x: p0.0, y: p0.1 }, endPoint: D2D_POINT_2F { x: p1.0, y: p1.1 },
             };
             let Ok(brush) = self.rt.CreateLinearGradientBrush(&props, None, &coll) else { return f() };
             let params = D2D1_LAYER_PARAMETERS {
