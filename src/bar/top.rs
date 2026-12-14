@@ -30,6 +30,8 @@ pub const FLOAT_TOP: f32 = 5.0;
 pub const FLOAT_H: f32 = 30.0;
 pub const SIDE: f32 = 8.0;
 pub const TALL_H: f32 = 310.0;
+/// The bar's height closed, and its strip's glass (see surface.rs).
+const STRIP_H: f32 = BAR_H + 4.0;
 const MUSIC_H: f32 = 140.0;
 /// With the bar maximized, the island flows out of it with steep sloping walls: where it leaves the bar is at its
 /// full width straight away, and the bottom starts this wide and spreads out to it.
@@ -262,7 +264,7 @@ impl TopBar {
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
         let scale = ui::test_scale().unwrap_or(if scale <= 0.0 { 1.0 } else { scale });
         let wpx = mon.right - mon.left;
-        let surf = BarSurface::new(g, hwnd, mon.left, mon.top, wpx, 40, (TALL_H * scale).ceil() as i32).unwrap();
+        let surf = BarSurface::new(g, hwnd, mon.left, mon.top, wpx, (TALL_H * scale).ceil() as i32, (STRIP_H * scale).ceil() as i32).unwrap();
         let mut b = TopBar {
             screen_id, hwnd, surf: Some(surf), extra_rgn: Vec::new(), scale, w: wpx as f32 / scale, mon, work: sc.work, appbar: None, tall: false,
             hidden_full: false, shown_now: false,
@@ -284,7 +286,7 @@ impl TopBar {
     }
 
     fn sf(&mut self) -> &mut BarSurface { self.surf.as_mut().expect("bar surface") }
-    fn height_dip(&self) -> f32 { if self.tall { TALL_H } else { BAR_H + 4.0 } }
+    fn height_dip(&self) -> f32 { if self.tall { TALL_H } else { STRIP_H } }
     /// To pixels as the C#'s Px (Math.Round: halves go to the even number).
     fn px(&self, v: f32) -> i32 { (v * self.scale).round_ties_even() as i32 }
     fn d(&self, px: i32) -> f32 { px as f32 / self.scale }
@@ -295,6 +297,7 @@ impl TopBar {
         self.appbar = None;
         let _ = UnregisterHotKey(self.hwnd, HOTKEY_HIDE);
         let _ = UnregisterHotKey(self.hwnd, HOTKEY_SEARCH);
+        if let Some(sf) = &self.surf { sf.place(false); }
         let _ = DestroyWindow(self.hwnd);
     }
 
@@ -323,7 +326,7 @@ impl TopBar {
         if (s - self.scale).abs() > 0.001 || wpx != self.sf().w {
             self.scale = s;
             let hpx = (TALL_H * s).ceil() as i32;
-            if let Some(sf) = self.surf.as_mut() { sf.resize(wpx, hpx); }
+            if let Some(sf) = self.surf.as_mut() { sf.resize(wpx, hpx, (STRIP_H * s).ceil() as i32); }
             self.texts.borrow_mut().clear();
             self.fit_key.clear();
         }
@@ -350,6 +353,13 @@ impl TopBar {
         self.sf().h = h;
         let w = self.sf().w;
         let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, self.mon.left, self.mon.top, w, h, SWP_NOACTIVATE);
+        self.follow();
+    }
+
+    /// Keep the strip's glass window just under the bar's (see surface.rs).
+    fn follow(&self) {
+        let shown = IsWindowVisible(self.hwnd).as_bool();
+        if let Some(sf) = &self.surf { sf.place(shown); }
     }
 
     pub fn kick(&mut self) {
@@ -368,6 +378,7 @@ impl TopBar {
     fn apply_visibility_to(&mut self, show: bool) {
         let _ = ShowWindow(self.hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         if show { let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        if let Some(sf) = &self.surf { sf.place(show); }
         if show && !self.shown_now { self.kick(); }
         self.shown_now = show;
     }
@@ -513,6 +524,7 @@ impl TopBar {
     fn stay_on_top(&self) {
         if !self.hidden_full && !self.hidden_now() && !self.menu_open && ui::menu::current().is_none() && !foreign_popup_open() {
             let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            self.follow();
         }
     }
 

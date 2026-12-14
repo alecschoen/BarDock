@@ -444,6 +444,35 @@ impl<'a> Canvas<'a> {
         self.layer_geo(path::geometry(&self.g.factory, d, 1.0).ok(), opacity, f);
     }
 
+    /// Draw `f` fading in from the top: nothing above `y0`, all of it below `y1`, evenly in between.
+    pub fn layer_ramp(&self, y0: f32, y1: f32, f: impl FnOnce()) {
+        // SAFETY: the stops and the brush's properties are locals that outlive the calls that read them; the
+        // brush is made on this canvas's own target and lives until the layer it masks is popped; the params
+        // are on the stack and the brush taken out of ManuallyDrop afterwards is released exactly once.
+        unsafe {
+            let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F::default() },
+                D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }];
+            let Ok(coll) = self.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return f() };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: 0.0, y: y0 }, endPoint: D2D_POINT_2F { x: 0.0, y: y1.max(y0 + 0.01) },
+            };
+            let Ok(brush) = self.rt.CreateLinearGradientBrush(&props, None, &coll) else { return f() };
+            let params = D2D1_LAYER_PARAMETERS {
+                contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 },
+                geometricMask: std::mem::ManuallyDrop::new(None),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: path::translate(0.0, 0.0),
+                opacity: 1.0,
+                opacityBrush: std::mem::ManuallyDrop::new(Some(brush.cast().unwrap())),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            self.rt.PushLayer(&params, None);
+            f();
+            self.rt.PopLayer();
+            let _ = std::mem::ManuallyDrop::into_inner(params.opacityBrush);
+        }
+    }
+
     fn layer_geo(&self, mask: Option<ID2D1Geometry>, opacity: f32, f: impl FnOnce()) {
         // SAFETY: `params` is fully set up on the stack and outlives PushLayer; the layer is popped after `f`, and the mask taken out of ManuallyDrop then is released exactly once.
         unsafe {
