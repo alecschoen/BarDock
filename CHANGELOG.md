@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.6
+
+- **The island blends into the bar:** while the clock island opened there
+  was a sharp line where it left the bar, and once open its sides showed
+  as straight edges running up into the bar. Its glass now fades softly
+  into the bar's all the way across.
+
 ## 0.17.5
 
 - **The bar keeps its colour when the island opens:** opening the clock
