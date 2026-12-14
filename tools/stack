@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# tools/stack: turn the "BarDockRs.exe+0x1234" (or, from a release, "BarDock.exe+0x1234") lines of a log.txt (the watchdog's and the crash handler's stacks)
+# into function names and source lines.
+#
+#   tools/stack log.txt [unstripped-exe]
+#
+# The exe must be the unstripped build the log came from: by default the one tools/release kept for the commit in
+# the log's last "started:" line (dist/symbols/BarDock-<version>-<commit>.exe), else this checkout's release build.
+set -eu
+log=${1:?usage: tools/stack log.txt [unstripped exe]}
+here=$(cd "$(dirname "$0")/.." && pwd)
+exe=${2:-}
+if [[ -z "$exe" ]]; then
+  commit=$(grep -o 'build [0-9a-f+]*' "$log" | tail -1 | cut -d' ' -f2 || true)
+  exe="$here/dist/symbols/BarDockRs-$commit.exe"
+  [[ -f "$exe" ]] || exe=$(ls "$here"/dist/symbols/BarDock-*-"$commit".exe 2>/dev/null | tail -1)
+  [[ -f "$exe" ]] || exe="$here/target/x86_64-pc-windows-gnu/release/BarDockRs.exe"
+fi
+echo "symbols: $exe" >&2
+base=$(x86_64-w64-mingw32-objdump -p "$exe" | awk '/^ImageBase/ {print $2}')
+while IFS= read -r line; do
+  if [[ "$line" =~ BarDock(Rs)?\.exe\+0x([0-9a-fA-F]+) ]]; then
+    addr=$(printf '0x%x' $((16#$base + 16#${BASH_REMATCH[2]})))
+    where=$(x86_64-w64-mingw32-addr2line -e "$exe" -f -C -i -p "$addr" | sed 's/^/        /' | sed 's|/home/[^/]*/||')
+    printf '%s\n%s\n' "$line" "$where"
+  else
+    printf '%s\n' "$line"
+  fi
+done < "$log"

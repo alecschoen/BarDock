@@ -1,14 +1,15 @@
-; BarDock's Windows installer (Inno Setup 6.6 or newer, for the dark wizard).
-; Built by Scripts/installer.sh, which passes:
-;   /DSourceDir=<folder with the framework-dependent BarDock.exe>   (out/small from Scripts/build.sh small)
-;   /DAppVersion=<version>                                          (from BarDock.csproj)
+; BarDock's Windows installer (Inno Setup 6.6 or newer, for the dark wizard). Since 0.17 BarDock.exe needs
+; nothing else installed, so there's no .NET step any more.
+; Built by tools/installer (tools/release runs it), which passes:
+;   /DSourceDir=<folder with BarDock.exe and README.md>   (the stripped exe, as in the release zips)
+;   /DAppVersion=<version>
 ;
 ; Installs for the current user only, without asking for admin, into %LOCALAPPDATA%\Programs\BarDock, a
-; folder BarDock can write to, so its own updater can keep swapping the exe there. If the .NET 10 Desktop
-; Runtime is missing, it downloads Microsoft's installer and runs it (that one asks for admin itself).
+; folder BarDock can write to, so its own updater can keep swapping the exe there. Same AppId and folder as
+; the installers before 0.17, so it replaces an older install in place (settings in %APPDATA%\BarDock are shared).
 
 #ifndef SourceDir
-  #define SourceDir "..\out\small"
+  #define SourceDir "..\dist\stage\BarDock"
 #endif
 #ifndef AppVersion
   #define AppVersion GetVersionNumbersString(SourceDir + "\BarDock.exe")
@@ -27,7 +28,7 @@ AppUpdatesURL=https://github.com/alecschoen/BarDock/releases
 VersionInfoVersion={#AppVersion}
 UninstallDisplayName=BarDock
 UninstallDisplayIcon={app}\BarDock.exe
-SetupIconFile=..\assets\BarDock.ico
+SetupIconFile=..\res\BarDock.ico
 
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\BarDock
@@ -46,7 +47,7 @@ WizardStyle=modern dark
 CloseApplications=yes
 RestartApplications=no
 
-OutputDir=..\dist
+OutputDir=..\dist\release
 OutputBaseFilename=BarDock-{#AppVersion}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -74,10 +75,9 @@ Name: "startmenu"; Description: "Add to the Start menu"
 Name: "desktopicon"; Description: "Desktop shortcut"; Flags: unchecked
 
 [Files]
-; Only the exe, as in the small zip: the framework-dependent single-file build. The README rides along
-; because the updater refreshes it when it's there.
+; The exe, as in the release zips. The README rides along because the updater refreshes it when it's there.
 Source: "{#SourceDir}\BarDock.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\BarDock"; Filename: "{app}\BarDock.exe"; Tasks: startmenu
@@ -96,121 +96,14 @@ Filename: "{app}\BarDock.exe"; Description: "Open BarDock now"; Flags: nowait po
 [UninstallDelete]
 ; Left behind by BarDock's updater when it swaps the exe.
 Type: files; Name: "{app}\BarDock.old*.exe"
+; The folder, even when it was there before this install (Inno only removes folders it made). The log is in
+; %APPDATA%\BarDock with the settings, which stay.
+Type: dirifempty; Name: "{app}"
 ; Settings in %APPDATA%\BarDock are the user's: they stay.
 
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  DotNetUrl = 'https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe';
-  DotNetFile = 'windowsdesktop-runtime-win-x64.exe';
-
-var
-  DownloadPage: TDownloadWizardPage;
-  DotNetChecked: Boolean;
-
-{ True if some 10.x version of the .NET Desktop Runtime (x64) is installed. }
-function HasDesktopRuntimeIn(const Dir: String): Boolean;
-var
-  F: TFindRec;
-begin
-  Result := False;
-  if FindFirst(Dir + '\10.*', F) then
-  try
-    repeat
-      if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-      begin
-        Result := True;
-        Exit;
-      end;
-    until not FindNext(F);
-  finally
-    FindClose(F);
-  end;
-end;
-
-function HasDotNet10: Boolean;
-begin
-  Result := HasDesktopRuntimeIn(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App'))
-    { On Arm64 Windows the x64 runtime lives in its own subfolder. }
-    or HasDesktopRuntimeIn(ExpandConstant('{commonpf64}\dotnet\x64\shared\Microsoft.WindowsDesktop.App'));
-end;
-
-procedure InitializeWizard;
-begin
-  DownloadPage := CreateDownloadPage('Downloading .NET (about 60 MB)',
-    'BarDock runs on Microsoft''s free .NET 10 Desktop Runtime. Windows will ask for permission to install .NET.',
-    nil);
-  DownloadPage.ShowBaseNameInsteadOfUrl := True;
-end;
-
-{ Downloads and runs the .NET installer. Returns '' when .NET is there afterwards, else what went wrong. }
-function InstallDotNet: String;
-var
-  Code: Integer;
-begin
-  Result := '';
-  DownloadPage.Clear;
-  { No fixed SHA-256: the link always points at Microsoft's newest 10.x, served over HTTPS. }
-  DownloadPage.Add(DotNetUrl, DotNetFile, '');
-  DownloadPage.Show;
-  try
-    try
-      DownloadPage.Download;
-    except
-      if DownloadPage.AbortedByUser then
-        Result := 'The download was stopped.'
-      else
-        Result := 'Couldn''t download .NET: ' + GetExceptionMessage;
-      Exit;
-    end;
-
-    DownloadPage.SetText('Installing .NET...', 'Windows will ask for permission to install .NET.');
-    DownloadPage.AbortButton.Hide;
-    DownloadPage.ProgressBar.Style := npbstMarquee;
-    { The .NET installer raises its own UAC prompt. /passive shows its progress window: with /quiet it has
-      none, and Windows then only flashes the prompt in the taskbar instead of putting it in front. }
-    if not Exec(ExpandConstant('{tmp}\' + DotNetFile), '/install /passive /norestart', '',
-                SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
-      Result := 'Couldn''t start the .NET installer: ' + SysErrorMessage(Code)
-    else if not HasDotNet10 then
-    begin
-      if Code = 1602 then
-        Result := '.NET wasn''t installed: permission was declined.'
-      else
-        Result := Format('.NET wasn''t installed (code %d).', [Code]);
-    end;
-    { 3010 means it worked but wants a restart later; BarDock runs fine before that. }
-  finally
-    DownloadPage.ProgressBar.Style := npbstNormal;
-    DownloadPage.AbortButton.Show;
-    DownloadPage.Hide;
-  end;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  Error: String;
-begin
-  Result := True;
-  { The Choices page is the last one before installing (the Ready page is off); wpReady covers silent runs. }
-  if ((CurPageID = wpSelectTasks) or (CurPageID = wpReady)) and not DotNetChecked then
-  begin
-    if HasDotNet10 then
-      DotNetChecked := True
-    else
-    begin
-      Error := InstallDotNet;
-      if Error = '' then
-        DotNetChecked := True
-      else if SuppressibleMsgBox(Error + #13#10#13#10 +
-          'BarDock needs .NET to run. Install BarDock anyway? Windows will offer .NET again when BarDock first opens.',
-          mbError, MB_YESNO, IDNO) = IDYES then
-        DotNetChecked := True
-      else
-        Result := False; { stay here: Install tries again, Cancel quits }
-    end;
-  end;
-end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
@@ -233,8 +126,7 @@ procedure RestoreTaskbar;
 var
   Code: Integer;
 begin
-  { Needs .NET; without it Windows would show a ".NET is missing" box instead. }
-  if TaskbarStillHidden and HasDotNet10 and FileExists(ExpandConstant('{app}\BarDock.exe')) then
+  if TaskbarStillHidden and FileExists(ExpandConstant('{app}\BarDock.exe')) then
     Exec(ExpandConstant('{app}\BarDock.exe'), '--restore-taskbar', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 

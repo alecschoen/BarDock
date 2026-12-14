@@ -212,8 +212,8 @@ and costing nothing while off:
 - Windows 11 (x64). It may run on recent Windows 10, but is built and tested
   on 11.
 - Nothing else: from 0.17, BarDock is one program and needs no .NET.
-- To build the code in this repository: the .NET 10 SDK, on Windows or Linux
-  (see [Building](#building)).
+- To build the code in this repository: Rust and the MinGW-w64 toolchain, on
+  Linux (see [Building](#building)).
 
 ## Getting it
 
@@ -253,40 +253,43 @@ the taskbar back. If the bar is gone but the taskbar is still hidden, run
 
 ## Building
 
-The code here is BarDock up to 0.16, written in C# for .NET. From 0.17 the
-releases are built from a rewrite that needs no .NET, which isn't published
-yet; the C# code below still builds and runs.
+BarDock is written in Rust and calls Windows directly (Direct2D, DirectWrite
+and the composition layer through the [`windows`](https://github.com/microsoft/windows-rs)
+crate); up to 0.16 it was C# and WPF, and that code is in this repository's
+history. It's built on Linux, cross-compiled for Windows with MinGW-w64:
 
 ```bash
-Scripts/build.sh          # both zips and the installer
-Scripts/build.sh full     # self-contained, includes .NET (~75 MB zipped)
-Scripts/build.sh small    # needs the .NET 10 Desktop Runtime (~8 MB zipped), and the installer
+rustup target add x86_64-pc-windows-gnu
+# and MinGW-w64: pacman -S mingw-w64-gcc, apt install gcc-mingw-w64-x86-64, ...
+cargo build --release     # target/x86_64-pc-windows-gnu/release/BarDockRs.exe
 ```
 
-The zips land in `dist/` as `BarDock-<version>.zip` and
-`BarDock-<version>-small.zip`. The version comes from `<Version>` in
-`BarDock.csproj`. Each zip holds `BarDock/BarDock.exe` and this README.
-The script also writes `BarDock-<version>-SHA256SUMS.txt`.
+`.cargo/config.toml` picks the Windows target, so plain `cargo build` works.
+`build.rs` puts the icon, the version and the commit into the exe.
 
-The installer, `BarDock-<version>-setup.exe`, is built from
-`installer/BarDock.iss` by `Scripts/installer.sh`, which runs Inno Setup
-under Wine on Linux (in its own Wine prefix; the first run downloads Inno
-Setup and checks its SHA-256). See [installer/README.md](installer/README.md).
-
-To publish a release, tag it `v<version>` and upload all four files. The
-updater refuses a release without the checksum file:
+To make a release:
 
 ```bash
-gh release create v0.11 dist/BarDock-0.11.zip dist/BarDock-0.11-small.zip dist/BarDock-0.11-setup.exe dist/BarDock-0.11-SHA256SUMS.txt
+tools/release 0.18
 ```
 
-To build by hand instead:
+That builds with the version given and writes `dist/release/BarDock-0.18.zip`
+(`BarDock/BarDock.exe`, stripped, and this README),
+`BarDock-0.18-setup.exe` and `BarDock-0.18-SHA256SUMS.txt`. The installer is
+built from `installer/BarDock.iss` by `tools/installer`, which runs Inno
+Setup under Wine in its own Wine prefix (the first run downloads Inno Setup
+and checks its SHA-256). See [installer/README.md](installer/README.md).
+
+To publish it, tag it `v<version>` and upload all three files. The updater
+refuses a release without the checksum file:
 
 ```bash
-dotnet publish -c Release -r win-x64 --self-contained \
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-  -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out/full
+gh release create v0.18 dist/release/BarDock-0.18.zip dist/release/BarDock-0.18-setup.exe dist/release/BarDock-0.18-SHA256SUMS.txt
 ```
+
+The unstripped exe is kept in `dist/symbols/`: `tools/stack log.txt` turns
+the stacks in a `log.txt` that BarDock wrote (when it hung or crashed) into
+function names and lines.
 
 ## Settings file
 
@@ -336,63 +339,32 @@ a Terminal pin, for example, uses `"match": "WindowsTerminal.exe"`.
 ## Project layout
 
 ```
-BarDock.csproj              .NET 10 WPF project
-app.manifest                per-monitor DPI awareness
-assets/BarDock.ico          app icon (from docs/images/icon.svg)
+Cargo.toml, build.rs        the crate; build.rs adds the icon and version info
+.cargo/config.toml          builds for x86_64-pc-windows-gnu
+res/                        app icon (from docs/images/icon.svg), Lucide's license
 src/
-  App.cs                    startup, the bar's menu, restart and quit
-  Hub.cs                    shared state: windows, foreground app, media, volume
-  TopBar.cs                 the three pills and the clock island
-  AppBar.cs                 reserves the top strip as a Windows app bar
-  TaskbarHider.cs           hides and restores the Windows taskbar
-  Dock.cs                   the dock: icons, magnify, drag, hiding
-  Folder.cs                 a stack's folder, drawn so it can open
-  StackView.cs              a stack's Grid and List views
-  FileDrag.cs               dragging files out, File Explorer style
-  WindowPreview.cs          live window thumbnails above dock icons
-  WindowSnapshots.cs        pictures of windows, for minimized ones' previews
-  WindowTracker.cs          open windows and friendly app names
-  Launcher.cs               starting apps, matching windows to pins
-  TrayHost.cs               hosts the notification area (via ManagedShell)
-  TrayCard.cs               the Background apps card
-  TrayMenu.cs               tray apps' menus in glass style
-  GlassMenu.cs              the glass menus and their icons
-  SettingsWindow.cs         the settings window
-  Settings.cs               settings.json and the default pins
-  MediaWatcher.cs           now playing, from Windows media controls
-  AudioVolume.cs            master volume (Core Audio)
-  SystemInfo.cs             virtual desktops, network, battery
-  IconCache.cs              sharp shell icons, cached
-  Theme.cs, Ui.cs, Anim.cs  colours, UI helpers, easing
-  Backdrop.cs, Native.cs    blur and Win32 calls
-  MouseHook.cs              clicks outside BarDock's windows
-  Updater.cs                checks GitHub releases, downloads, swaps the exe
-  SetupPages.cs             the first-run setup window
-  WhatsNewPage.cs           the What's new window after an update
-  Features.cs               the features it offers, and when each came
-  SettingsExtras.cs         settings for the extras, screens and hot corners
-  Screens.cs                which screens get a bar and a dock
-  HotCorners.cs, Hotkeys.cs hot corners and keyboard shortcuts
-  TopBarExtras.cs           window tabs, app menu, Explorer buttons in the bar
-  ExplorerActions.cs        File Explorer's current folder and its buttons
-  Search.cs, SearchSources.cs, Calc.cs   search, its sources, and sums
-  CalendarCard.cs, CalendarFeed.cs       the calendar and calendar links
-  Weather.cs, WeatherCard.cs             Open-Meteo forecast and its card
-  ControlCenter.cs, SystemControls.cs    Control Center and what it switches
-  ControlCenterModules.cs   its modules, their order, sizes and which are shown
-  ControlCenterGrid.cs      its grid of tiles and Edit mode
-  TileGrid.cs, Marquee.cs   the grid's layout, and titles that scroll
-  SettingsControlCenter.cs  the module list in Settings
-  QuickToggles.cs           Airplane mode and Do not disturb
-  PowerMode.cs, BatteryCard.cs           Windows' power mode, the battery card
-  ControlCenterLists.cs, RadioLists.cs   its Wi-Fi and Bluetooth lists
-  StartMenu.cs              BarDock's Start menu and the Windows-key launcher
-  SysMonitor.cs             CPU, memory and network speed
-  Printer.cs                3D printers (Bambu Lab, Moonraker, OctoPrint)
-  TaskSignals.cs            badges, progress and attention from apps
-  WallpaperAccent.cs        the accent colour from the wallpaper
-Scripts/build.sh            builds and zips both versions, and the installer
-Scripts/installer.sh        builds the installer with Inno Setup under Wine
+  main.rs                   startup, the message loop, restart and quit
+  bar.rs, bar/              the top bar: pills, the clock island and its glass,
+                            calendar, weather, media, notes, printers, desktops
+  dock.rs, dock/            the dock: icons, magnify, stacks, previews, badges
+  compdock.rs               the dock drawn as composition visuals
+  hub.rs                    open windows and the one in front
+  cc/                       Control Center: tiles, Wi-Fi and Bluetooth lists,
+                            battery, system monitor, Edit mode
+  search/                   search, its sources, sums, the Start menu, launching
+  shell/                    tray hosting, the taskbar, app bar, screens,
+                            hotkeys, hot corners, virtual desktops
+  sys/                      network, sound, Bluetooth, brightness, night light
+  prefs/                    Settings, the setup and What's new windows, updates
+  ui/                       glass panels and menus: layout, text, animation
+  gfx.rs, path.rs, icons.rs drawing, SVG icon paths, shell icons
+  settings.rs, theme.rs     settings.json, colours
+  accent.rs, audio.rs       accent colour, volume
+  watchdog.rs               logs where BarDock hangs, and recovers
+  win.rs                    safe wrappers for common Windows calls
+tools/release               builds a release: zip, installer, checksums
+tools/installer             builds the installer with Inno Setup under Wine
+tools/stack                 turns the stacks in a log.txt into source lines
 installer/BarDock.iss       the installer's script
 docs/images/                icon and screenshots
 ```
@@ -415,10 +387,13 @@ docs/images/                icon and screenshots
 
 ## Credits
 
-Tray hosting uses [ManagedShell](https://github.com/cairoshell/ManagedShell)
-(Apache-2.0), as RetroBar and Cairo do. Calendar links are read with
-[Ical.Net](https://github.com/ical-org/ical.net) (MIT), which uses
-[NodaTime](https://nodatime.org) (Apache-2.0). Weather data comes from
+Tray hosting follows [ManagedShell](https://github.com/cairoshell/ManagedShell)
+(Apache-2.0), which BarDock used up to 0.16, as RetroBar and Cairo do. It's
+built with Microsoft's [`windows`](https://github.com/microsoft/windows-rs)
+crate (MIT or Apache-2.0), [serde](https://serde.rs) and
+[serde_json](https://github.com/serde-rs/json), [indexmap](https://github.com/indexmap-rs/indexmap)
+and [miniz_oxide](https://github.com/Frommi/miniz_oxide) (all MIT or Apache-2.0).
+Weather data comes from
 [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Icons are from
 [Lucide](https://lucide.dev) (ISC, with MIT for the icons that came from Feather).
 

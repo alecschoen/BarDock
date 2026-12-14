@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# tools/release <version> [<README.md>]: build and package a BarDock release (the updater in BarDock 0.16 and
+# earlier takes it as well as this one's):
+#
+#   dist/release/BarDock-<version>.zip        BarDock/BarDock.exe and BarDock/README.md (what updaters take)
+#   dist/release/BarDock-<version>-setup.exe     the installer (tools/installer: installer/BarDock.iss, no .NET step)
+#   dist/release/BarDock-<version>-SHA256SUMS.txt all of them
+#
+# The exe is built with BDRS_VERSION=<version> (its version info and what it thinks it is), stripped, and named
+# BarDock.exe. The unstripped one is kept as dist/symbols/BarDock-<version>-<commit>.exe for tools/stack.
+# The README defaults to this repository's. Uploading is up to you: this only builds.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd); cd "$here"
+version=${1:?usage: tools/release <version> [<README.md>]}
+readme=${2:-$here/README.md}
+[[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "release: the version is numbers and dots, like 0.17.0" >&2; exit 1; }
+[[ -f $readme ]] || { echo "release: no README at $readme" >&2; exit 1; }
+exe=target/x86_64-pc-windows-gnu/release/BarDockRs.exe
+BDRS_VERSION=$version PATH=$HOME/.cargo/bin:$PATH cargo build --release
+commit=$(git rev-parse --short HEAD)$( [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo +)
+out=dist/release; stage=$(mktemp -d)
+mkdir -p "$out" dist/symbols "$stage/BarDock"
+cp "$exe" "dist/symbols/BarDock-$version-$commit.exe"
+x86_64-w64-mingw32-strip -o "$stage/BarDock/BarDock.exe" "$exe"
+cp "$readme" "$stage/BarDock/README.md"
+zips=("BarDock-$version.zip")
+for z in "${zips[@]}"; do
+  python3 - "$stage" "$out/$z" <<'PY'
+import sys, zipfile, os
+stage, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for f in ('BarDock.exe', 'README.md'): z.write(os.path.join(stage, 'BarDock', f), 'BarDock/' + f)
+PY
+done
+tools/installer "$stage/BarDock" "$version"
+rm -r "$stage"
+( cd "$out" && sha256sum "${zips[@]}" "BarDock-$version-setup.exe" > "BarDock-$version-SHA256SUMS.txt" )
+ls -la "$out"/BarDock-"$version"*

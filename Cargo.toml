@@ -1,0 +1,68 @@
+[package]
+name = "bardock-rs"
+version = "0.17.3"
+edition = "2021"
+
+[[bin]]
+name = "BarDockRs"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+indexmap = { version = "2", features = ["serde"] }
+# Unpacking an update's zip (deflate only; the zip's directory is read by hand in prefs/updater.rs).
+miniz_oxide = "0.8"
+# The windows crate's #[implement] and #[interface] macros name windows_core directly (sys's COM callbacks).
+windows-core = "0.58"
+
+[dependencies.windows]
+version = "0.58"
+features = [
+  "Foundation", "Foundation_Numerics", "System", "Devices_Geolocation",
+  "UI", "UI_Composition", "UI_Composition_Desktop",
+  "Graphics", "Graphics_DirectX",
+  "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi",
+  "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dxgi", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm", "Win32_Graphics_Imaging",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_WinRT", "Win32_System_WinRT_Composition",
+  "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_Accessibility", "Win32_System_SystemServices", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Controls",
+  "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_ProcessStatus",
+  "Win32_System_Time", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Registry", "Win32_System_Environment",
+  "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
+  "Win32_Security_Cryptography",
+  "Win32_Networking_WinHttp", "Win32_Devices_Display",
+  "Win32_UI_Input_Ime", "Win32_Globalization", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Variant",
+  "Win32_Security", "Win32_System_Power", "Win32_System_Shutdown", "Win32_Security_Authentication_Identity",
+  "Win32_Networking_WinHttp", "Win32_Security_Credentials", "Win32_Networking_WinSock", "Win32_Globalization",
+  "Media_Control", "Storage_Streams", "Win32_UI_Accessibility", "Win32_Devices_Display",
+  "Win32_System_Diagnostics_Debug", "Win32_System_Kernel",
+  # sys (the Control Center's backends)
+  "implement", "Foundation_Collections", "Devices_Radios", "Devices_WiFi", "Devices_Enumeration", "Networking_Connectivity",
+  "Security_Credentials", "Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock", "Win32_System_Wmi",
+  "Win32_System_WindowsProgramming", "Wdk_System_SystemInformation",
+  # BarDock's own notifications
+  "UI_Notifications", "UI_Notifications_Management", "ApplicationModel",
+  # The top bar's glass: the blur through an alpha mask (bar/surface.rs)
+  "Graphics_Effects", "Win32_System_WinRT_Graphics_Direct2D",
+]
+
+[lints.rust]
+# An unsafe fn's body isn't one big unsafe block: each unsafe step is marked where it happens.
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+# Every unsafe block says why it's sound (a `// SAFETY:` comment above it).
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+# Kept with line tables so a stack in log.txt can be turned into function names (tools/stack); the exe that ships
+# is a stripped copy (tools/ship).
+strip = false
+debug = "line-tables-only"
