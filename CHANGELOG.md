@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.4
+
+- **Smoother glass under the bar:** when the clock island opened or closed,
+  the blur behind it was cut in steps along its curved sides and trailed a
+  frame behind the drawing. The blur now follows the bar's exact outline,
+  curves included, and moves in the same frame.
+- **The code here is now the Rust version** that 0.17 and later are built
+  from. The C# code stays in the history.
+
 ## 0.17.3
 
 - **Desktop dots keep up:** clicking a desktop dot changed its colour, but
