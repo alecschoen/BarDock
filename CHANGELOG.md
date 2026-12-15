@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.7
+
+- **Disconnect any Bluetooth device:** in the Control Center's Bluetooth
+  list only headphones and speakers had a Disconnect button. Every connected
+  device has one now, keyboards, mice, phones and controllers included.
+  Those connect again by themselves once you use them.
+
 ## 0.17.6
 
 - **The island blends into the bar:** while the clock island opened there
