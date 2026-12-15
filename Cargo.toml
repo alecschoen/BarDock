@@ -47,6 +47,8 @@ features = [
   "UI_Notifications", "UI_Notifications_Management", "ApplicationModel",
   # The top bar's glass: the blur through an alpha mask (bar/surface.rs)
   "Graphics_Effects", "Win32_System_WinRT_Graphics_Direct2D",
+  # Disconnecting any Bluetooth device (sys/radios.rs)
+  "Win32_Devices_Bluetooth", "Win32_System_IO",
 ]
 
 [lints.rust]

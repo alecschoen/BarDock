@@ -193,10 +193,12 @@ const IS_CONNECTED: &str = "System.Devices.Aep.IsConnected";
 const CONTAINER_KEY: &str = "System.Devices.Aep.ContainerId";
 const COD_MAJOR: &str = "System.Devices.Aep.Bluetooth.Cod.Major";
 const LE_CATEGORY: &str = "System.Devices.Aep.Bluetooth.Le.Appearance.Category";
+const ADDRESS_KEY: &str = "System.Devices.Aep.DeviceAddress";
 const BATTERY_KEY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2"; // DEVPKEY_Bluetooth_Battery
 
 fn props() -> windows::core::Result<IIterable<HSTRING>> {
-    IIterable::<HSTRING>::try_from(vec![HSTRING::from(IS_CONNECTED), HSTRING::from(CONTAINER_KEY), HSTRING::from(COD_MAJOR), HSTRING::from(LE_CATEGORY)])
+    IIterable::<HSTRING>::try_from(vec![HSTRING::from(IS_CONNECTED), HSTRING::from(CONTAINER_KEY), HSTRING::from(COD_MAJOR), HSTRING::from(LE_CATEGORY),
+                                       HSTRING::from(ADDRESS_KEY)])
 }
 
 fn aqs(proto: &str, paired: bool) -> HSTRING {
@@ -240,10 +242,24 @@ fn kind_of(d: &DeviceInformation) -> BtKind {
     BtKind::Other
 }
 
+/// The device's Bluetooth address ("aa:bb:cc:dd:ee:ff"), from its property or else the end of its id.
+fn address_of(d: &DeviceInformation) -> Option<u64> {
+    let text = value(d, ADDRESS_KEY, PropertyType::String).and_then(|v| v.GetString().ok()).map(|s| s.to_string())
+        .or_else(|| d.Id().ok().map(|i| i.to_string()).and_then(|i| i.get(i.len().saturating_sub(17)..).map(str::to_owned)))?;
+    parse_address(&text)
+}
+
+fn parse_address(s: &str) -> Option<u64> {
+    let hex: String = s.chars().filter(|c| *c != ':' && *c != '-').collect();
+    (hex.len() == 12).then(|| u64::from_str_radix(&hex, 16).ok()).flatten()
+}
+
 fn name_of(d: &DeviceInformation) -> String { d.Name().map(|n| n.to_string()).unwrap_or_default() }
 
 /// Each listed device's container (the physical device), for connecting it later (Device.Container in the C#).
 static CONTAINERS: Mutex<Option<HashMap<String, GUID>>> = Mutex::new(None);
+/// Each listed device's Bluetooth address, for disconnecting one that isn't headphones or a speaker.
+static ADDRESSES: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 /// The paired devices, connected first; None when Windows didn't say in time (BtDevices.PairedAsync).
 pub fn bt_paired() -> Option<Vec<BtDevice>> {
@@ -260,7 +276,7 @@ pub fn bt_paired() -> Option<Vec<BtDevice>> {
     if let Some(active) = active_slot.wait(Duration::from_secs(3), "bluetooth connected audio lookup") { btaudio::remember(&active); }
     audio.extend(btaudio::remembered());
 
-    struct Found { d: BtDevice, cid: GUID }
+    struct Found { d: BtDevice, cid: GUID, addr: Option<u64> }
     let mut found = Vec::new();
     for d in &all {
         let name = name_of(d);
@@ -268,7 +284,7 @@ pub fn bt_paired() -> Option<Vec<BtDevice>> {
         let Ok(id) = d.Id().map(|i| i.to_string()) else { continue };
         let cid = container_of(d);
         let can = cid != GUID::zeroed() && audio.contains(&cid);
-        found.push(Found { d: BtDevice { id, name, connected: is_connected(d), battery: None, kind: kind_of(d), can_switch: can }, cid });
+        found.push(Found { d: BtDevice { id, name, connected: is_connected(d), battery: None, kind: kind_of(d), can_switch: can }, cid, addr: address_of(d) });
     }
     // A device that speaks both kinds of Bluetooth shows up twice: keep one, connected if either is.
     let mut groups: Vec<(String, Vec<Found>)> = Vec::new();
@@ -292,6 +308,9 @@ pub fn bt_paired() -> Option<Vec<BtDevice>> {
         let mut m = CONTAINERS.lock().unwrap_or_else(|e| e.into_inner());
         let m = m.get_or_insert_with(HashMap::new);
         for f in &list { m.insert(f.d.id.clone(), f.cid); }
+        let mut a = ADDRESSES.lock().unwrap_or_else(|e| e.into_inner());
+        let a = a.get_or_insert_with(HashMap::new);
+        for f in &list { if let Some(x) = f.addr { a.insert(f.d.id.clone(), x); } }
     }
     let mut out: Vec<BtDevice> = list.into_iter().map(|f| f.d).collect();
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| culture_cmp(&a.name, &b.name)));
@@ -661,7 +680,44 @@ pub fn bt_set_connected(d: &BtDevice, connect: bool) -> Option<bool> {
         return Some(true);
     }
     let cid = CONTAINERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&d.id).copied()).unwrap_or_else(GUID::zeroed);
-    btaudio::set_connected(cid, connect).wait(Duration::from_secs(12), if connect { "bluetooth connect" } else { "bluetooth disconnect" })
+    // Headphones and speakers through their sound driver, as Windows' sound flyout does; anything else (and a
+    // sound device whose driver didn't take it) is disconnected through the Bluetooth radio.
+    let audio = if d.can_switch {
+        btaudio::set_connected(cid, connect).wait(Duration::from_secs(12), if connect { "bluetooth connect" } else { "bluetooth disconnect" })
+    } else { Some(false) };
+    if connect || audio != Some(false) { return audio; }
+    let addr = ADDRESSES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&d.id).copied());
+    Some(addr.is_some_and(radio_disconnect))
+}
+
+/// Ask each Bluetooth radio to drop its link to the device (IOCTL_BTH_DISCONNECT_DEVICE): true when one did.
+fn radio_disconnect(addr: u64) -> bool {
+    use windows::Win32::Devices::Bluetooth::*;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::IO::DeviceIoControl;
+    const IOCTL_BTH_DISCONNECT_DEVICE: u32 = 0x41000C;
+    let params = BLUETOOTH_FIND_RADIO_PARAMS { dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32 };
+    let mut radio = HANDLE::default();
+    // SAFETY: `params` is sized as the call expects and `radio` is a local it fills in.
+    let Ok(find) = (unsafe { BluetoothFindFirstRadio(&params, &mut radio) }) else {
+        crate::log("bluetooth disconnect: no radio");
+        return false;
+    };
+    let mut done = false;
+    loop {
+        let mut ret = 0u32;
+        // SAFETY: `radio` is the open radio handle just found; the input is the 8-byte address, a local, and
+        // there's no output buffer.
+        let r = unsafe { DeviceIoControl(radio, IOCTL_BTH_DISCONNECT_DEVICE, Some(&addr as *const u64 as *const _), 8, None, 0, Some(&mut ret), None) };
+        match &r { Ok(()) => done = true, Err(e) => crate::log(&format!("bluetooth disconnect: {}", err_text(e))) }
+        // SAFETY: `radio` was opened by the find call and is closed once.
+        unsafe { let _ = CloseHandle(radio); }
+        // SAFETY: `find` is the live search handle.
+        if done || unsafe { BluetoothFindNextRadio(find, &mut radio) }.is_err() { break; }
+    }
+    // SAFETY: `find` is the live search handle, closed once.
+    unsafe { let _ = BluetoothFindRadioClose(find); }
+    done
 }
 
 static FAKE_SWITCH: Mutex<Option<HashMap<String, (bool, Instant)>>> = Mutex::new(None);

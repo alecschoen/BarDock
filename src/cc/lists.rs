@@ -826,7 +826,9 @@ impl Cc {
             let (sn, cs) = a.to_radians().sin_cos();
             let mm = [cs, sn, -sn, cs, sx + 8.0 - (8.0 * cs - 8.0 * sn), sy + 8.0 - (8.0 * sn + 8.0 * cs)];
             ui.c.stroke_path_t(SPINNER, mm, 1.8, p.sub);
-        } else if !nearby && d.can_switch {
+        } else if !nearby && (d.can_switch || d.connected) {
+            // Any connected device can be disconnected; only headphones and speakers can be connected from here
+            // (the others connect themselves when they're used).
             let l = if failed { "Try again" } else if d.connected { "Disconnect" } else { "Connect" };
             let pw = pill_w(k, l);
             right = pw;
