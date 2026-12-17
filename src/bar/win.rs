@@ -77,6 +77,31 @@ pub fn any_touches_top(mon: RECT, work: RECT, tol: i32) -> bool {
     })
 }
 
+/// Maximized and snapped app windows on the screen `mon` that reach up into the strip above `work`, with the
+/// window rectangle each should have to sit below it. Windows fits them itself when Explorer moves the strip,
+/// but not always when screens come and go, and then they're left under the bar until moved by hand.
+/// Full-screen windows (no sizing frame) are left alone.
+pub fn reaching_into_strip(mon: RECT, work: RECT) -> Vec<(HWND, RECT)> {
+    windows().into_iter().filter_map(|w| {
+        let f = w.frame;
+        let cx = f.left + (f.right - f.left) / 2;
+        if w.minimized || cx < mon.left || cx >= mon.right || f.top >= work.top || f.bottom <= work.top { return None; }
+        let zoomed = crate::win::IsZoomed(w.hwnd).as_bool();
+        // SAFETY: a window handle in, a BOOL out (Windows checks the handle).
+        if !zoomed && !unsafe { IsWindowArranged(w.hwnd) }.as_bool() { return None; }
+        // SAFETY: as above; GWL_STYLE is a plain long.
+        let style = WINDOW_STYLE(unsafe { GetWindowLongW(w.hwnd, GWL_STYLE) } as u32);
+        if !style.contains(WS_THICKFRAME) { return None; }
+        let mut r = RECT::default();
+        GetWindowRect(w.hwnd, &mut r).ok()?;
+        // Where its visible frame should be: the work area when maximized, else its own sides from the strip down.
+        let t = if zoomed { work } else { RECT { top: work.top, bottom: f.bottom.min(work.bottom), ..f } };
+        if t.bottom - t.top < 100 { return None; }
+        // The window rectangle is wider than the frame by its invisible borders: keep those as they are.
+        Some((w.hwnd, RECT { left: t.left - (f.left - r.left), top: t.top - (f.top - r.top), right: t.right + (r.right - f.right), bottom: t.bottom + (r.bottom - f.bottom) }))
+    }).collect()
+}
+
 /// Bring a window to the front (Native.Activate). Async calls only: a hung app must never freeze the bar.
 pub fn activate(h: HWND) {
     // SAFETY: these take only handles and thread ids, which Windows checks, and the input queues borrowed with

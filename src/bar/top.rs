@@ -167,6 +167,10 @@ pub struct TopBar {
     strip_fixes: u32,
     /// Checks in a row that found the strip not kept free after the bar had asked for it.
     strip_missing: u32,
+    /// Windows seen reaching into the strip on the last look (moved if still there on the next), and how often
+    /// each was moved since the bar last moved screens (three times at most: one that keeps going back wants to).
+    strip_seen: Vec<isize>,
+    strip_moved: HashMap<isize, u32>,
 }
 
 struct TrayDrag {
@@ -282,7 +286,7 @@ impl TopBar {
             peeking: false, peek_at: None, dodged: false, owns_shortcuts: false, eq_on: false, eq_start: Instant::now(), eq_px: Default::default(),
             last: Instant::now(), animating: false, dirty: true, texts: RefCell::new(HashMap::new()), fit_key: String::new(), fit_level: 0,
             tab_order: Vec::new(), explorer: None, copied_at: None, left_px: (0, 0), right_px: (0, 0), app_icon: None, app_icon_key: String::new(), tray_drag: None,
-            place_check: Instant::now(), strip_fixes: 0, strip_missing: 0,
+            place_check: Instant::now(), strip_fixes: 0, strip_missing: 0, strip_seen: Vec::new(), strip_moved: HashMap::new(),
         };
         let h = (b.height_dip() * scale).ceil() as i32;
         b.sf().h = h;
@@ -325,7 +329,7 @@ impl TopBar {
     /// Put the bar across the top of its screen and reserve its strip.
     pub fn reposition(&mut self) {
         let sc = screens::of(self.screen_id.as_deref());
-        if sc.bounds != self.mon { self.strip_fixes = 0; self.strip_missing = 0; }
+        if sc.bounds != self.mon { self.strip_fixes = 0; self.strip_missing = 0; self.strip_moved.clear(); }
         self.mon = sc.bounds;
         self.work = sc.work;
         let s = GetDpiForWindow(self.hwnd) as f32 / 96.0;
@@ -514,6 +518,37 @@ impl TopBar {
         self.update_dodge();
         self.stay_on_top();
         self.keep_place();
+        self.fit_windows();
+    }
+
+    /// The work area of the bar's screen as it is now (`work` is only read now and then).
+    fn live_work(&self) -> Option<RECT> {
+        use windows::Win32::Graphics::Gdi::{MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromRect(&self.mon, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool().then_some(mi.rcWork)
+    }
+
+    /// Every look (400 ms): maximized and snapped windows left reaching up under the bar once its strip is kept
+    /// free are moved down to fit, as Windows does when the strip moves. Only windows seen there twice in a row,
+    /// so one Windows is still placing isn't fought over.
+    fn fit_windows(&mut self) {
+        let h = (BAR_H * self.scale).round() as i32;
+        let work = match self.live_work() {
+            Some(w) if self.appbar.is_some() && w.top >= self.mon.top + h => w,
+            _ => { self.strip_seen.clear(); return; }
+        };
+        let found = win::reaching_into_strip(self.mon, work);
+        let seen = std::mem::replace(&mut self.strip_seen, found.iter().map(|(w, _)| w.0 as isize).collect());
+        for (hwnd, r) in found {
+            let key = hwnd.0 as isize;
+            if !seen.contains(&key) { continue; }
+            let n = self.strip_moved.entry(key).or_insert(0);
+            if *n >= 3 { continue; }
+            *n += 1;
+            if *n == 1 { crate::log(&format!("bar: a window reached up under the bar ({}); moving it down", win::class_of(hwnd))); }
+            // Async: a hung app must never hold up the bar.
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        }
     }
 
     /// Every 2 s: the bar's screen may have moved or gone without a message reaching it, and Explorer may have
@@ -530,13 +565,7 @@ impl TopBar {
             return;
         }
         if self.appbar.is_none() { return; }
-        // The work area as the screen has it now (`work` is only read now and then).
-        let work = {
-            use windows::Win32::Graphics::Gdi::{MONITORINFO, MONITOR_DEFAULTTONEAREST};
-            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            if !GetMonitorInfoW(MonitorFromRect(&self.mon, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return; }
-            mi.rcWork
-        };
+        let Some(work) = self.live_work() else { return };
         let h = (BAR_H * self.scale).round() as i32;
         if work.top >= self.mon.top + h { self.strip_missing = 0; return; }
         // Fixed often enough since the bar was last placed: something keeps taking the strip back, and fighting
