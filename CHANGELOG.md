@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.8
+
+- **Screens coming and going:** after plugging in, unplugging or
+  rearranging screens, a screen the bar had left could keep an empty gap
+  at the top, and the screen with the bar could lose its strip, so windows
+  went under the bar. The bar now keeps asking Windows until its strip is
+  free, checks it every couple of seconds, and gives back an empty gap left
+  on a screen without the bar.
+
 ## 0.17.7
 
 - **Disconnect any Bluetooth device:** in the Control Center's Bluetooth
