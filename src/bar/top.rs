@@ -161,6 +161,12 @@ pub struct TopBar {
     app_icon_key: String,
     /// A tray icon held down: dragged sideways to reorder, or down off the bar to put it back in the card.
     tray_drag: Option<TrayDrag>,
+    /// When the bar last checked that its screen and its strip are still as it left them (keep_place), and how many
+    /// times it found the strip gone since it last moved screens (logged the first few; it gives up after 8).
+    place_check: Instant,
+    strip_fixes: u32,
+    /// Checks in a row that found the strip not kept free after the bar had asked for it.
+    strip_missing: u32,
 }
 
 struct TrayDrag {
@@ -276,6 +282,7 @@ impl TopBar {
             peeking: false, peek_at: None, dodged: false, owns_shortcuts: false, eq_on: false, eq_start: Instant::now(), eq_px: Default::default(),
             last: Instant::now(), animating: false, dirty: true, texts: RefCell::new(HashMap::new()), fit_key: String::new(), fit_level: 0,
             tab_order: Vec::new(), explorer: None, copied_at: None, left_px: (0, 0), right_px: (0, 0), app_icon: None, app_icon_key: String::new(), tray_drag: None,
+            place_check: Instant::now(), strip_fixes: 0, strip_missing: 0,
         };
         let h = (b.height_dip() * scale).ceil() as i32;
         b.sf().h = h;
@@ -318,6 +325,7 @@ impl TopBar {
     /// Put the bar across the top of its screen and reserve its strip.
     pub fn reposition(&mut self) {
         let sc = screens::of(self.screen_id.as_deref());
+        if sc.bounds != self.mon { self.strip_fixes = 0; self.strip_missing = 0; }
         self.mon = sc.bounds;
         self.work = sc.work;
         let s = GetDpiForWindow(self.hwnd) as f32 / 96.0;
@@ -505,7 +513,55 @@ impl TopBar {
         if self.check_attach() { self.kick(); }
         self.update_dodge();
         self.stay_on_top();
+        self.keep_place();
     }
+
+    /// Every 2 s: the bar's screen may have moved or gone without a message reaching it, and Explorer may have
+    /// dropped the strip (screens coming and going keep it busy, and it rebuilds the work areas then). Either way
+    /// the bar is placed again, so windows don't end up under it and no other screen keeps a gap at the top.
+    fn keep_place(&mut self) {
+        if self.place_check.elapsed() < Duration::from_secs(2) { return; }
+        self.place_check = Instant::now();
+        let sc = screens::of(self.screen_id.as_deref());
+        if sc.bounds != self.mon {
+            crate::log("bar: its screen changed without a message reaching it; placing the bars again");
+            crate::shell::screens::forget();
+            ui::later(super::screens_changed);
+            return;
+        }
+        if self.appbar.is_none() { return; }
+        // The work area as the screen has it now (`work` is only read now and then).
+        let work = {
+            use windows::Win32::Graphics::Gdi::{MONITORINFO, MONITOR_DEFAULTTONEAREST};
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(MonitorFromRect(&self.mon, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return; }
+            mi.rcWork
+        };
+        let h = (BAR_H * self.scale).round() as i32;
+        if work.top >= self.mon.top + h { self.strip_missing = 0; return; }
+        // Fixed often enough since the bar was last placed: something keeps taking the strip back, and fighting
+        // it would only make maximized windows jump.
+        if self.strip_fixes >= 8 { return; }
+        let Some(a) = self.appbar.as_mut() else { return };
+        if a.since_reserve() < Duration::from_secs(3) { return; }
+        self.strip_missing += 1;
+        self.strip_fixes += 1;
+        let log = self.strip_fixes <= 3;
+        if self.strip_missing == 1 {
+            if log { crate::log(&format!("bar: its strip isn't kept free (work area top {} on a screen from {}); asking again", work.top, self.mon.top)); }
+            let mon = self.mon;
+            a.reserve(mon, h);
+        } else {
+            // Explorer took the ask but didn't move the work area (it can lose track of it while screens change):
+            // set it as Explorer would have.
+            if log { crate::log("bar: Explorer still doesn't keep the strip free; setting the work area"); }
+            super::set_work_area(RECT { top: self.mon.top + h, ..work });
+            self.strip_missing = 0;
+        }
+    }
+
+    /// The screen this bar is across, in pixels.
+    pub fn screen_bounds(&self) -> RECT { self.mon }
 
     /// One full bar when a window reaches the top of the work area, as the monitor has it now (OnHubChanged asks
     /// with Mon() each time: `work` as read when the bar was placed is from before the strip was reserved, and a

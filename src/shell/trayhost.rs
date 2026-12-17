@@ -508,8 +508,10 @@ fn icon_rect(id: WinNotifyIconIdentifier) -> LRESULT {
 
 // ───────────────────────── app bars (the strip the top bar keeps free) ─────────────────────────
 
-const ABM_QUERYPOS: i32 = 2;
-const ABM_SETPOS: i32 = 3;
+pub const ABM_NEW: i32 = 0;
+pub const ABM_REMOVE: i32 = 1;
+pub const ABM_QUERYPOS: i32 = 2;
+pub const ABM_SETPOS: i32 = 3;
 const ABM_GETTASKBARPOS: i32 = 5;
 
 /// Windows sends app bar requests (such as the top bar's "keep this strip free") to whichever window is the
@@ -569,6 +571,53 @@ unsafe fn pass_app_bar_message(mut amd: AppBarMsgDataV3) -> Option<LRESULT> {
         if !shared.is_null() { let _ = sh_free(shared, explorer_pid); }
     }
     result
+}
+
+/// The top bar's own app bar requests, sent straight to Explorer's taskbar from the caller's thread (the bar's
+/// AppBar thread) rather than through BarDock's tray window: that relays on the UI thread, so it gives up after a
+/// second, and while screens come and go Explorer is often busier than that. `rc` comes back as Explorer left it.
+/// None when Explorer isn't there or didn't answer in `timeout_ms`; otherwise its answer.
+pub fn app_bar_request(message: i32, hwnd: HWND, callback: u32, edge: u32, rc: &mut RECT, timeout_ms: u32) -> Option<usize> {
+    let explorer = super::taskbar::explorer_tray();
+    if explorer.is_invalid() { return None; }
+    let mut explorer_pid = 0;
+    // SAFETY: `explorer_pid` is a local that outlives the call; Windows checks the window handle.
+    unsafe { GetWindowThreadProcessId(explorer, Some(&mut explorer_pid)); }
+    let abd = AppBarDataV2 { cb_size: std::mem::size_of::<AppBarDataV2>() as i32, hwnd: hwnd.0 as usize as u32, callback, edge, rc: *rc, lparam: 0 };
+    // As SHAppBarMessage does: the requests that answer with a rectangle carry the data in a block Explorer can
+    // read and write too.
+    let with_block = matches!(message, ABM_QUERYPOS | ABM_SETPOS | ABM_GETTASKBARPOS);
+    let sh = if with_block { shared_fns() } else { None };
+    if with_block && sh.is_none() { return None; }
+    let block = match sh {
+        // SAFETY: `abd` is a local of `size` bytes that SHAllocShared copies into a new block for Explorer's pid.
+        Some(f) => unsafe { (f.alloc)(&abd as *const _ as *const c_void, std::mem::size_of::<AppBarDataV2>() as u32, explorer_pid) },
+        None => std::ptr::null_mut(),
+    };
+    if with_block && block.is_null() { return None; }
+    let mut amd = AppBarMsgDataV3 { abd, message, pad1: 0, shared: block as isize as i64, source_pid: explorer_pid as i32, pad2: 0 };
+    let cds = COPYDATASTRUCT { dwData: 0, cbData: std::mem::size_of::<AppBarMsgDataV3>() as u32, lpData: &mut amd as *mut _ as *mut _ };
+    let mut r = 0usize;
+    // SAFETY: `cds` and the `amd` it points at live on this stack until the send returns, and cbData is `amd`'s
+    // size; Windows copies them into Explorer. `r` is a local that outlives the call.
+    let sent = unsafe { SendMessageTimeoutW(explorer, WM_COPYDATA, WPARAM(hwnd.0 as usize), LPARAM(&cds as *const _ as isize), SMTO_NORMAL, timeout_ms, Some(&mut r)) }.0 != 0;
+    if let Some(f) = sh {
+        if !sent {
+            // Explorer may still read the block once it gets to the request, so it's left to it rather than freed.
+            return None;
+        }
+        // SAFETY: `block` is ours for Explorer's pid and freed once, here; the mapping is AppBarDataV2-sized, read
+        // unaligned, and unlocked once.
+        unsafe {
+            let p = (f.lock)(block, explorer_pid);
+            if !p.is_null() {
+                *rc = std::ptr::read_unaligned(p as *const AppBarDataV2).rc;
+                let _ = (f.unlock)(p);
+            }
+            let _ = (f.free)(block, explorer_pid);
+        }
+    }
+    sent.then_some(r)
 }
 
 /// shlwapi's shared-memory calls, found by name at run time as the C# does (DllImport "shlwapi.dll"). Linked at

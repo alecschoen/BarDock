@@ -102,7 +102,7 @@ pub fn start() {
         refresh_desktops();
         desktops::watch();
         win::on_change(|| each(|b| b.on_windows()));
-        win::on_tick(|| each(|b| b.on_tick()));
+        win::on_tick(|| { each(|b| b.on_tick()); free_lost_strips(); });
         media::on_change(island_changed);
         printer::on_change(print_changed);
         weather::on_change(|| each(|b| b.kick()));
@@ -173,6 +173,51 @@ pub fn reconcile() {
 pub fn screens_changed() {
     reconcile();
     each(|b| b.reposition());
+}
+
+/// Every 2 s: a screen without a bar whose top is held free with nothing there gets it back. When screens come
+/// and go while Explorer is busy, it can keep the gap of a bar that has moved to another screen, and it doesn't
+/// take it away again by itself. Only a gap where the desktop shows all the way across is given back (another
+/// app's bar there keeps its gap), and only once it has been seen twice.
+fn free_lost_strips() {
+    use windows::Win32::Foundation::{POINT, RECT};
+    thread_local! {
+        static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+        static SEEN: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
+    }
+    if LAST.with(|l| l.get()).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) { return; }
+    LAST.with(|l| l.set(Some(Instant::now())));
+    let mine: Vec<RECT> = bars().iter().filter_map(|b| b.try_borrow().ok().map(|b| b.screen_bounds())).collect();
+    let mut seen = Vec::new();
+    for sc in screens::all() {
+        let (m, w) = (sc.bounds, sc.work);
+        let inset = w.top - m.top;
+        if inset <= 0 || mine.contains(&m) { continue; }
+        let y = m.top + inset / 2;
+        let width = m.right - m.left;
+        let empty = [m.left + width / 10, m.left + width / 2, m.right - width / 10].iter().all(|&x| {
+            // SAFETY: a plain point in, a window handle (or null) out.
+            let h = unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(POINT { x, y }) };
+            let root = crate::win::GetAncestor(h, windows::Win32::UI::WindowsAndMessaging::GA_ROOT);
+            matches!(crate::win::class_of(root).as_str(), "Progman" | "WorkerW")
+        });
+        if !empty { continue; }
+        if !SEEN.with(|s| s.borrow().contains(&m)) { seen.push(m); continue; }
+        crate::log(&format!("bar: a screen without a bar kept a gap of {inset} px at the top with nothing in it; giving it back"));
+        set_work_area(RECT { top: m.top, ..w });
+    }
+    SEEN.with(|s| *s.borrow_mut() = seen);
+}
+
+/// Set a screen's work area (the part maximized windows fill), as Explorer does, off the UI thread: Windows tells
+/// every window, and a busy one would hold up the bar.
+pub fn set_work_area(r: windows::Win32::Foundation::RECT) {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_SETWORKAREA, SPIF_SENDCHANGE};
+    crate::sys::work::run(move || {
+        let mut r = r;
+        // SAFETY: `r` is a local RECT that outlives the call, which is what SPI_SETWORKAREA reads.
+        unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), SPIF_SENDCHANGE) }.is_ok()
+    }, |ok| if !ok { crate::log("bar: couldn't set a screen's work area"); });
 }
 
 /// A taskbar announced itself (TaskbarCreated): place the bars again. When it's Explorer's new taskbar, the shell
