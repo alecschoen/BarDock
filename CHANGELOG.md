@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.9
+
+- **Windows no longer stay under the bar after a screen change:** after
+  plugging in or unplugging a screen, maximized and snapped windows could be
+  left reaching up under the bar until you moved them. The bar now moves
+  them down to fit within a second. Other windows are left where they are.
+
 ## 0.17.8
 
 - **Screens coming and going:** after plugging in, unplugging or
