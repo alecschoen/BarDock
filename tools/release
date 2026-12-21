@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tools/release <version> [<README.md>]: build and package a BarDock release (the updater in BarDock 0.16 and
+# tools/release [--sign] <version> [<README.md>]: build and package a BarDock release (the updater in BarDock 0.16 and
 # earlier takes it as well as this one's):
 #
 #   dist/release/BarDock-<version>.zip        BarDock/BarDock.exe and BarDock/README.md (what updaters take), with
@@ -10,13 +10,23 @@
 # The exe is built with BDRS_VERSION=<version> (its version info and what it thinks it is), stripped, and named
 # BarDock.exe. The unstripped one is kept as dist/symbols/BarDock-<version>-<commit>.exe for tools/stack.
 # The README defaults to this repository's. Uploading is up to you: this only builds.
+#
+# With --sign, BarDock.exe is signed with the code-signing card (tools/sign) before it is zipped and packed, and then
+# the installer; the PIN is asked once, at the start. The checksums are of the signed files. (Inno Setup's
+# uninstaller stays unsigned: Inno signs it only while compiling, and that runs under Wine.)
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd); cd "$here"
-version=${1:?usage: tools/release <version> [<README.md>]}
+sign=0; [[ ${1:-} == --sign ]] && { sign=1; shift; }
+version=${1:?usage: tools/release [--sign] <version> [<README.md>]}
 readme=${2:-$here/README.md}
 [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "release: the version is numbers and dots, like 0.17.0" >&2; exit 1; }
 [[ -f $readme ]] || { echo "release: no README at $readme" >&2; exit 1; }
 exe=target/x86_64-pc-windows-gnu/release/BarDockRs.exe
+if (( sign )); then
+  source tools/sign
+  trap sign_end EXIT
+  sign_begin
+fi
 BDRS_VERSION=$version PATH=$HOME/.cargo/bin:$PATH cargo build --release
 commit=$(git rev-parse --short HEAD)$( [[ -z "$(git status --porcelain --untracked-files=no)" ]] || echo +)
 out=dist/release; stage=$(mktemp -d)
@@ -26,6 +36,7 @@ x86_64-w64-mingw32-strip -o "$stage/BarDock/BarDock.exe" "$exe"
 cp "$readme" "$stage/BarDock/README.md"
 cp LICENSE "$stage/BarDock/LICENSE.txt"
 tools/notices > "$stage/BarDock/THIRD-PARTY-NOTICES.txt"
+(( sign )) && sign_file "$stage/BarDock/BarDock.exe"
 zips=("BarDock-$version.zip")
 for z in "${zips[@]}"; do
   python3 - "$stage" "$out/$z" <<'PY'
@@ -36,6 +47,12 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
 PY
 done
 tools/installer "$stage/BarDock" "$version"
+if (( sign )); then
+  sign_file "$out/BarDock-$version-setup.exe"
+  SIGN_PIN=""
+  sign_check "$stage/BarDock/BarDock.exe"
+  sign_check "$out/BarDock-$version-setup.exe"
+fi
 rm -r "$stage"
 ( cd "$out" && sha256sum "${zips[@]}" "BarDock-$version-setup.exe" > "BarDock-$version-SHA256SUMS.txt" )
 ls -la "$out"/BarDock-"$version"*

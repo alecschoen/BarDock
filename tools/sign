@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# tools/sign: sign Windows programs with the maintainer's code-signing certificate, whose key never leaves its smart
+# card (Certum's Open Source Code Signing card), with an RFC 3161 timestamp so a signature outlives the certificate.
+#
+#   tools/sign <file.exe>...         sign each in place (the PIN is asked once), then check them
+#   tools/sign --check <file.exe>... check each is signed, timestamped and verifies
+#   tools/sign --card                exit 0 when the card answers, 1 when not (no PIN needed)
+#
+# tools/release --sign uses this: it sources the file and signs BarDock.exe before it is zipped and packed, then
+# the installer.
+#
+# The card is reached through its PKCS#11 driver by OpenSSL's pkcs11 provider, and osslsigncode signs. The one
+# machine setting is the driver:
+#
+#   ${XDG_CONFIG_HOME:-$HOME/.config}/bardock/sign.conf
+#     SIGN_PKCS11_MODULE=<the card's PKCS#11 driver, a .so>
+#
+# Nothing here names the card or the certificate: the card is asked for its one valid code-signing certificate and
+# the key with the same ID, and the chain is checked against the issuer the certificate names before anything is
+# signed, so a renewed certificate or a new card needs no edit.
+#
+# The PIN is typed once, at a hidden prompt, or comes from SIGN_PIN_COMMAND (a command that prints it, such as a
+# password box on the desktop). It stays in this script's memory until the last file is signed and reaches each
+# osslsigncode through a pipe: never on a command line, in a file, in the environment or in a log. A refused PIN
+# stops at once and nothing tries it again, because the card locks after a few.
+#
+# Settings, all optional:
+#   SIGN_TIMESTAMP_URL  the timestamp server (Certum's)
+#   SIGN_DESCRIPTION    the signature's description (BarDock)
+#   SIGN_URL            the signature's link (the project's page)
+#   SIGN_PIN_COMMAND    a command that prints the PIN, in place of the prompt
+set -euo pipefail
+
+SIGN_TS_URL="${SIGN_TIMESTAMP_URL:-http://time.certum.pl}"
+SIGN_DESC="${SIGN_DESCRIPTION:-BarDock}"
+SIGN_LINK="${SIGN_URL:-https://github.com/alecschoen/BarDock}"
+SIGN_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/bardock/sign.conf"
+SIGN_WORK=""; SIGN_MODULE=""; SIGN_PROVIDER=""; SIGN_URI=""; SIGN_SERIAL=""; SIGN_PIN=""
+
+sign_die() { echo "sign: $*" >&2; exit 1; }
+
+# The driver and the tools.
+sign_tools() {
+  [[ -f "$SIGN_CONF" ]] && source "$SIGN_CONF"
+  SIGN_MODULE="${SIGN_PKCS11_MODULE:-}"
+  [[ -n "$SIGN_MODULE" ]] || sign_die "no SIGN_PKCS11_MODULE in $SIGN_CONF: set it to the card's PKCS#11 driver"
+  [[ -f "$SIGN_MODULE" ]] || sign_die "the card's driver $SIGN_MODULE isn't there"
+  local t; for t in osslsigncode pkcs11-tool openssl curl; do
+    command -v "$t" >/dev/null || sign_die "$t isn't installed"
+  done
+  SIGN_PROVIDER="$(openssl version -m | sed -n 's/^MODULESDIR: "\(.*\)"/\1/p')/pkcs11.so"
+  [[ -f "$SIGN_PROVIDER" ]] || sign_die "no pkcs11 provider for OpenSSL ($SIGN_PROVIDER): install pkcs11-provider"
+  SIGN_WORK="$(mktemp -d)"
+}
+
+# Every certificate the driver offers; the one that signs code and is valid now is ours.
+sign_cert() {
+  local listing uris=() u id token der="$SIGN_WORK/card.der" found=()
+  listing="$(pkcs11-tool --module "$SIGN_MODULE" -O --type cert 2>/dev/null)" \
+    || sign_die "the card doesn't answer: is it in the reader?"
+  mapfile -t uris < <(sed -n 's/^ *uri: *\(pkcs11:.*type=cert\)$/\1/p' <<<"$listing")
+  for u in "${uris[@]}"; do
+    id="$(sed -n 's/.*;id=\([^;]*\).*/\1/p' <<<"$u" | tr -d '%')"
+    token="$(sed -n 's/.*;token=\([^;]*\).*/\1/p' <<<"$u")"
+    token="$(printf '%b' "${token//%/\\x}")"
+    pkcs11-tool --module "$SIGN_MODULE" --token-label "$token" --read-object --type cert --id "$id" -o "$der" >/dev/null 2>&1 || continue
+    openssl x509 -inform DER -in "$der" -noout -checkend 0 >/dev/null 2>&1 || continue
+    openssl x509 -inform DER -in "$der" -noout -ext extendedKeyUsage 2>/dev/null | grep -q 'Code Signing' || continue
+    found+=("$u")
+    openssl x509 -inform DER -in "$der" -out "$SIGN_WORK/leaf.pem"
+  done
+  rm -f "$der"
+  (( ${#found[@]} == 1 )) || sign_die "${#found[@]} valid code-signing certificates on the card, not one"
+  # The same object's address less its label and type: the key is found by its ID.
+  SIGN_URI="$(sed -e 's/;object=[^;]*//' -e 's/;type=cert$//' <<<"${found[0]}")"
+  SIGN_SERIAL="$(openssl x509 -in "$SIGN_WORK/leaf.pem" -noout -serial | cut -d= -f2 | tr a-f A-F)"
+}
+
+# The issuer's certificate, from the address the certificate names, and the chain up to a root this machine trusts.
+sign_chain() {
+  local ca
+  ca="$(openssl x509 -in "$SIGN_WORK/leaf.pem" -noout -ext authorityInfoAccess | sed -n 's/.*CA Issuers - URI:\(http[^ ]*\).*/\1/p' | head -1)"
+  [[ -n "$ca" ]] || sign_die "the certificate names no issuer to fetch"
+  curl -fsS --max-time 30 -o "$SIGN_WORK/ica.cer" "$ca" || sign_die "couldn't fetch the issuer's certificate from $ca"
+  openssl x509 -inform DER -in "$SIGN_WORK/ica.cer" -out "$SIGN_WORK/ica.pem" 2>/dev/null \
+    || openssl x509 -in "$SIGN_WORK/ica.cer" -out "$SIGN_WORK/ica.pem" || sign_die "what $ca sent isn't a certificate"
+  openssl verify -purpose any -untrusted "$SIGN_WORK/ica.pem" "$SIGN_WORK/leaf.pem" >/dev/null || sign_die "the certificate's chain doesn't verify"
+  openssl x509 -in "$SIGN_WORK/leaf.pem" -noout -checkend $((30 * 86400)) >/dev/null \
+    || echo "sign: the certificate lapses within 30 days ($(openssl x509 -in "$SIGN_WORK/leaf.pem" -noout -enddate | cut -d= -f2)): renew it"
+}
+
+# Ready to sign: the card, its certificate and chain, then the PIN.
+sign_begin() {
+  sign_tools
+  sign_cert
+  sign_chain
+  echo "sign: as $(openssl x509 -in "$SIGN_WORK/leaf.pem" -noout -subject -nameopt RFC2253 | sed 's/^subject=//')," \
+       "until $(openssl x509 -in "$SIGN_WORK/leaf.pem" -noout -enddate | cut -d= -f2)"
+  if [[ -n "${SIGN_PIN_COMMAND:-}" ]]; then
+    echo "sign: the PIN: asked by SIGN_PIN_COMMAND"
+    SIGN_PIN="$(bash -c "$SIGN_PIN_COMMAND")" || SIGN_PIN=""
+    [[ -n "$SIGN_PIN" ]] || sign_die "no PIN given: the box was cancelled or timed out"
+  else
+    { : </dev/tty; } 2>/dev/null || sign_die "the PIN is typed at a terminal: run this in one, or set SIGN_PIN_COMMAND"
+    read -rsp "The card's PIN (Certum, the common profile): " SIGN_PIN </dev/tty; echo
+    [[ -n "$SIGN_PIN" ]] || sign_die "no PIN given"
+  fi
+}
+
+sign_end() { SIGN_PIN=""; [[ -n "$SIGN_WORK" ]] && rm -rf "$SIGN_WORK"; SIGN_WORK=""; }
+
+# One file, in place. The PIN reaches osslsigncode on fd 3, a pipe from bash's own printf.
+sign_file() {
+  local f="$1" tmp="$1.signing" log="$SIGN_WORK/last.log" try flags
+  for try in 1 2; do
+    rm -f "$tmp"
+    if PKCS11_PROVIDER_MODULE="$SIGN_MODULE" osslsigncode sign -provider "$SIGN_PROVIDER" -pkcs11module "$SIGN_MODULE" \
+         -pkcs11cert "$SIGN_URI;type=cert" -key "$SIGN_URI;type=private" -readpass /dev/fd/3 \
+         -ac "$SIGN_WORK/ica.pem" -h sha256 -n "$SIGN_DESC" -i "$SIGN_LINK" -ts "$SIGN_TS_URL" \
+         -in "$f" -out "$tmp" 3< <(printf '%s' "$SIGN_PIN") >"$log" 2>&1; then
+      chmod --reference="$f" "$tmp"
+      mv -f "$tmp" "$f"
+      echo "sign: signed $(basename "$f")"
+      return 0
+    fi
+    rm -f "$tmp"
+    # The PIN: stop at once, whatever else failed.
+    flags="$(pkcs11-tool --module "$SIGN_MODULE" -L 2>/dev/null | sed -n 's/^ *token flags *: //p' | head -1)"
+    if grep -qi 'PIN' "$log" || grep -qiE 'count low|final try|locked' <<<"$flags"; then
+      SIGN_PIN=""
+      echo "sign: the card turned the PIN down signing $(basename "$f"). Nothing more was tried." >&2
+      echo "sign: the card says: ${flags:-nothing}" >&2
+      grep -qi 'final try' <<<"$flags" && echo "sign: ONE TRY LEFT before the card locks its PIN" >&2
+      grep -qi 'locked' <<<"$flags" && echo "sign: the PIN is locked: unblock it with the PUK in Certum's CardManager" >&2
+      exit 1
+    fi
+    # A timestamp server that didn't answer is tried once more; anything else stops.
+    if (( try == 1 )) && grep -q "Connecting to $SIGN_TS_URL" "$log"; then
+      echo "sign: the timestamp server didn't answer for $(basename "$f"), once more"
+      sleep 5
+      continue
+    fi
+    sed 's/^/  /' "$log" >&2
+    sign_die "couldn't sign $f"
+  done
+  sign_die "couldn't sign $f: the timestamp server failed twice"
+}
+
+# Signed (by the card's certificate, when it's known), timestamped, and verifying with its chain.
+sign_check() {
+  local f="$1" out serial
+  out="$(osslsigncode verify -in "$f" 2>&1)" || { echo "sign: $(basename "$f") doesn't verify" >&2; return 1; }
+  grep -q '^Signature verification: ok' <<<"$out" || { echo "sign: $(basename "$f")'s signature doesn't verify" >&2; return 1; }
+  grep -q 'Timestamp time:' <<<"$out" || { echo "sign: $(basename "$f") has no timestamp" >&2; return 1; }
+  if [[ -n "$SIGN_SERIAL" ]]; then
+    serial="$(awk '/^Signer.s certificate:/ {s = 1} s && /Serial :/ {print $3; exit}' <<<"$out" | tr a-f A-F)"
+    [[ "$serial" == "$SIGN_SERIAL" ]] || { echo "sign: $(basename "$f") is signed by another certificate" >&2; return 1; }
+  fi
+  echo "sign: ok: $(basename "$f") signed, timestamped and verified"
+}
+
+# Run on its own (not sourced by tools/release).
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  case "${1:-}" in
+    --card)
+      [[ -f "$SIGN_CONF" ]] && source "$SIGN_CONF"
+      [[ -f "${SIGN_PKCS11_MODULE:-}" ]] || sign_die "no card driver: set SIGN_PKCS11_MODULE in $SIGN_CONF"
+      pkcs11-tool --module "$SIGN_PKCS11_MODULE" -O --type cert 2>/dev/null | grep -q 'uri: *pkcs11:'
+      exit ;;
+    --check)
+      shift; (( $# )) || sign_die "usage: tools/sign --check <file.exe>..."
+      bad=0; for f in "$@"; do sign_check "$f" || bad=1; done; exit $bad ;;
+    -h|--help|"") sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  esac
+  for f in "$@"; do [[ -f "$f" ]] || sign_die "no file $f"; done
+  trap sign_end EXIT
+  sign_begin
+  for f in "$@"; do sign_file "$f"; done
+  SIGN_PIN=""
+  bad=0; for f in "$@"; do sign_check "$f" || bad=1; done; exit $bad
+fi
