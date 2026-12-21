@@ -304,10 +304,12 @@ impl Dock {
             let shapes: Vec<(f32, f32, f32, f32, f32)> = if ppy < p(win_h) { vec![(ppx, ppy, ppw, pph, p(radius))] } else { vec![] };
             g.set_blur(&mut self.surface, &shapes);
         }
-        // The window takes the mouse where something shows (WPF passes clicks through see-through pixels).
+        // The window takes the mouse where something shows (WPF passes clicks through see-through pixels). Windows
+        // also draws only inside this region, so the attention dots and badges that stick out past a magnified
+        // icon's square are in it too.
         let mut region = vec![RECT { left: ppx as i32, top: ppy as i32, right: (ppx + ppw) as i32, bottom: (ppy + pph) as i32 }];
         for sp in sprites.iter() {
-            if matches!(sp.look, Piece::Icon(..) | Piece::Letter(..) | Piece::Folder(..) | Piece::Newest(..)) {
+            if matches!(sp.look, Piece::Icon(..) | Piece::Letter(..) | Piece::Folder(..) | Piece::Newest(..) | Piece::Attn(..) | Piece::Badge(..)) {
                 region.push(RECT { left: sp.x as i32, top: sp.y as i32, right: sp.x as i32 + sp.w, bottom: sp.y as i32 + sp.h });
             }
         }
