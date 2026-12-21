@@ -78,6 +78,8 @@ Name: "desktopicon"; Description: "Desktop shortcut"; Flags: unchecked
 ; The exe, as in the release zips. The README rides along because the updater refreshes it when it's there.
 Source: "{#SourceDir}\BarDock.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\BarDock"; Filename: "{app}\BarDock.exe"; Tasks: startmenu

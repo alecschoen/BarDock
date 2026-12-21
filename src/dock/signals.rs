@@ -2,6 +2,9 @@
 //! badge (overlay icon), progress, and asking for attention (flashing). A hidden window registers for shell hook
 //! messages and takes Explorer's "TaskbandHWND" property, so ITaskbarList3's messages come here. Only running while
 //! one of the dock settings that shows them is on; Explorer's taskbar gets them back when it stops.
+//!
+//! Ported to Rust from ManagedShell's TasksService (https://github.com/cairoshell/ManagedShell) and changed for
+//! BarDock; those parts stay under ManagedShell's Apache License 2.0 (res/managedshell-license.txt).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

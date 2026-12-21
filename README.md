@@ -341,7 +341,8 @@ a Terminal pin, for example, uses `"match": "WindowsTerminal.exe"`.
 ```
 Cargo.toml, build.rs        the crate; build.rs adds the icon and version info
 .cargo/config.toml          builds for x86_64-pc-windows-gnu
-res/                        app icon (from docs/images/icon.svg), Lucide's license
+res/                        app icon (from docs/images/icon.svg), Lucide's and
+                            ManagedShell's licenses
 src/
   main.rs                   startup, the message loop, restart and quit
   bar.rs, bar/              the top bar: pills, the clock island and its glass,
@@ -365,6 +366,7 @@ src/
 tools/release               builds a release: zip, installer, checksums
 tools/installer             builds the installer with Inno Setup under Wine
 tools/stack                 turns the stacks in a log.txt into source lines
+tools/notices               the third-party licenses a release carries
 installer/BarDock.iss       the installer's script
 docs/images/                icon and screenshots
 ```
@@ -387,7 +389,8 @@ docs/images/                icon and screenshots
 
 ## Credits
 
-Tray hosting follows [ManagedShell](https://github.com/cairoshell/ManagedShell)
+Tray hosting and the taskbar signals (badges, progress, attention) are
+ported from [ManagedShell](https://github.com/cairoshell/ManagedShell)
 (Apache-2.0), which BarDock used up to 0.16, as RetroBar and Cairo do. It's
 built with Microsoft's [`windows`](https://github.com/microsoft/windows-rs)
 crate (MIT or Apache-2.0), [serde](https://serde.rs) and
@@ -397,4 +400,13 @@ Weather data comes from
 [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Icons are from
 [Lucide](https://lucide.dev) (ISC, with MIT for the icons that came from Feather).
 
+Releases carry these projects' licenses in `THIRD-PARTY-NOTICES.txt`, next
+to `BarDock.exe`.
+
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
+## License
+
+BarDock is free and open source under the [MIT License](LICENSE). The parts
+ported from ManagedShell stay under its Apache License 2.0
+([res/managedshell-license.txt](res/managedshell-license.txt)).

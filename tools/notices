@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# tools/notices: print THIRD-PARTY-NOTICES.txt, the licenses of the code built into BarDock.exe, which the release
+# zip and the installer carry next to the exe (tools/release writes it there).
+#
+#   - ManagedShell (Apache-2.0): the parts of the tray host and the taskbar signals ported from it,
+#     res/managedshell-license.txt.
+#   - Lucide's icons (ISC, and MIT for the ones from Feather), res/lucide-license.txt.
+#   - Every crate the exe links (Cargo.lock's, for the Windows target; build-time macros and their own
+#     dependencies left out), with its MIT license where it offers one, else its own.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd); cd "$here"
+PATH=$HOME/.cargo/bin:$PATH cargo metadata --offline --format-version 1 --filter-platform x86_64-pc-windows-gnu \
+  | python3 -I -c '
+import json, os, re, sys
+m = json.load(sys.stdin)
+pk = {p["id"]: p for p in m["packages"]}
+nodes = {n["id"]: n for n in m["resolve"]["nodes"]}
+root = m["resolve"]["root"]
+
+def macro(p): return any("proc-macro" in t["kind"] for t in p["targets"])
+
+# What the exe links: normal dependencies, not through a build-time macro.
+seen, todo = set(), [root]
+while todo:
+    i = todo.pop()
+    if i in seen: continue
+    seen.add(i)
+    for d in nodes[i]["deps"]:
+        if any(k["kind"] is None for k in d["dep_kinds"]) and not macro(pk[d["pkg"]]): todo.append(d["pkg"])
+seen.discard(root)
+
+def license_file(p):
+    d = os.path.dirname(p["manifest_path"])
+    names = sorted(f for f in os.listdir(d) if re.match(r"(?i)(license|copying)", f))
+    lic = p.get("license") or ""
+    # The MIT text where the crate offers MIT; otherwise its one license file.
+    pick = [f for f in names if "mit" in f.lower()] if re.search(r"\bMIT\b", lic) else []
+    pick = pick or [f for f in names if f.lower() in ("license", "license.md", "license.txt", "copying")] or names
+    if not pick: sys.exit("notices: %s %s has no license file" % (p["name"], p["version"]))
+    return os.path.join(d, pick[0]), ("MIT" if re.search(r"\bMIT\b", lic) else lic)
+
+def section(title, body):
+    print("=" * 79); print(title); print("=" * 79); print(); print(body.rstrip()); print(); print()
+
+print("BarDock is licensed under the MIT License (LICENSE.txt). It includes code from the projects below, under")
+print("their own licenses.")
+print()
+section("ManagedShell (https://github.com/cairoshell/ManagedShell), Apache License 2.0\n"
+        "Parts of the tray host and of the taskbar signals (the overlay badges, progress and attention) were\n"
+        "ported from ManagedShell to Rust and changed for BarDock.",
+        open("res/managedshell-license.txt", encoding="utf-8").read())
+section("Lucide icons (https://lucide.dev)", open("res/lucide-license.txt", encoding="utf-8").read())
+for i in sorted(seen, key=lambda i: (pk[i]["name"], pk[i]["version"])):
+    p = pk[i]
+    f, used = license_file(p)
+    who = ", ".join(re.sub(r"\s*(<[^>]*>|\S+@\S+)", "", a) for a in p.get("authors") or [])
+    title = "%s %s (%s), %s" % (p["name"], p["version"], p.get("repository") or "crates.io", used) + ("\nBy " + who if who else "")
+    section(title, open(f, encoding="utf-8").read())
+'

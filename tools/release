@@ -2,7 +2,8 @@
 # tools/release <version> [<README.md>]: build and package a BarDock release (the updater in BarDock 0.16 and
 # earlier takes it as well as this one's):
 #
-#   dist/release/BarDock-<version>.zip        BarDock/BarDock.exe and BarDock/README.md (what updaters take)
+#   dist/release/BarDock-<version>.zip        BarDock/BarDock.exe and BarDock/README.md (what updaters take), with
+#                                             LICENSE.txt and THIRD-PARTY-NOTICES.txt (tools/notices)
 #   dist/release/BarDock-<version>-setup.exe     the installer (tools/installer: installer/BarDock.iss, no .NET step)
 #   dist/release/BarDock-<version>-SHA256SUMS.txt all of them
 #
@@ -23,13 +24,15 @@ mkdir -p "$out" dist/symbols "$stage/BarDock"
 cp "$exe" "dist/symbols/BarDock-$version-$commit.exe"
 x86_64-w64-mingw32-strip -o "$stage/BarDock/BarDock.exe" "$exe"
 cp "$readme" "$stage/BarDock/README.md"
+cp LICENSE "$stage/BarDock/LICENSE.txt"
+tools/notices > "$stage/BarDock/THIRD-PARTY-NOTICES.txt"
 zips=("BarDock-$version.zip")
 for z in "${zips[@]}"; do
   python3 - "$stage" "$out/$z" <<'PY'
 import sys, zipfile, os
 stage, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    for f in ('BarDock.exe', 'README.md'): z.write(os.path.join(stage, 'BarDock', f), 'BarDock/' + f)
+    for f in ('BarDock.exe', 'README.md', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt'): z.write(os.path.join(stage, 'BarDock', f), 'BarDock/' + f)
 PY
 done
 tools/installer "$stage/BarDock" "$version"

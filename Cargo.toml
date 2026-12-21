@@ -2,6 +2,7 @@
 name = "bardock-rs"
 version = "0.17.9"
 edition = "2021"
+license = "MIT"
 
 [[bin]]
 name = "BarDockRs"

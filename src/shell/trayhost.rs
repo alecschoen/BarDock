@@ -1,6 +1,9 @@
 //! The background apps: the Windows notification area, or "tray" (TrayHost.cs, with the parts of ManagedShell's
 //! TrayService, NotificationArea, NotifyIcon and ExplorerTrayService it uses).
 //!
+//! Those parts are ported to Rust from ManagedShell (https://github.com/cairoshell/ManagedShell) and changed for
+//! BarDock; they stay under ManagedShell's Apache License 2.0 (res/managedshell-license.txt).
+//!
 //! Windows only hands tray icons to the window that acts as the taskbar's tray, so BarDock makes one of its own: a
 //! window of class Shell_TrayWnd, kept above Explorer's. Apps' Shell_NotifyIcon calls then arrive here as
 //! WM_COPYDATA. Messages it doesn't handle itself, such as the ones that keep the top bar's space reserved, go on
