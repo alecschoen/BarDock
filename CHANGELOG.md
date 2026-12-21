@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.17.10
+
+- **Signed downloads:** BarDock.exe and the installer are now signed with
+  the maintainer's code-signing certificate, so Windows shows who made them
+  ("Open Source Developer Alec Schoenmaekers") and that they haven't been
+  changed. SmartScreen may still warn for a while, until the new signature
+  has built up trust.
+- **Open source under the MIT License:** BarDock now has a license. The
+  parts ported from ManagedShell stay under its Apache License 2.0. The zip
+  and the installer carry `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt` next
+  to BarDock.exe.
+- **Badges no longer cut off:** on a magnified dock icon, the attention dot
+  and the app's badge were clipped where they stuck out past the icon.
+  They're drawn whole now.
+
 ## 0.17.9
 
 - **Windows no longer stay under the bar after a screen change:** after

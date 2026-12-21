@@ -229,8 +229,10 @@ BarDock to Start and can start it when you sign in. Uninstall it from Windows'
 1. Unzip it anywhere, for example `C:\Tools\BarDock\`.
 2. Double-click `BarDock.exe`.
 
-BarDock isn't signed, so SmartScreen may warn you either way: click **More
-info → Run anyway**. The taskbar disappears, the bar appears at the top and
+From 0.17.10 the exe and the installer are signed: Windows shows the
+publisher as "Open Source Developer Alec Schoenmaekers". SmartScreen only
+trusts a new signature once enough people have run it, so it may still warn
+you for a while: click **More info → Run anyway**. The taskbar disappears, the bar appears at the top and
 the dock at the bottom, and a short setup window lets you pick the extras.
 
 ### Updates
@@ -274,11 +276,17 @@ tools/release 0.18
 ```
 
 That builds with the version given and writes `dist/release/BarDock-0.18.zip`
-(`BarDock/BarDock.exe`, stripped, and this README),
+(`BarDock/BarDock.exe`, stripped, this README, `LICENSE.txt` and
+`THIRD-PARTY-NOTICES.txt`),
 `BarDock-0.18-setup.exe` and `BarDock-0.18-SHA256SUMS.txt`. The installer is
 built from `installer/BarDock.iss` by `tools/installer`, which runs Inno
 Setup under Wine in its own Wine prefix (the first run downloads Inno Setup
 and checks its SHA-256). See [installer/README.md](installer/README.md).
+
+`tools/release --sign 0.18` also signs `BarDock.exe` (before it's zipped and
+packed) and the installer with the code-signing certificate on the
+maintainer's smart card, through `tools/sign`. It asks for the card's PIN
+once, and the checksums are of the signed files.
 
 To publish it, tag it `v<version>` and upload all three files. The updater
 refuses a release without the checksum file:
@@ -364,6 +372,7 @@ src/
   watchdog.rs               logs where BarDock hangs, and recovers
   win.rs                    safe wrappers for common Windows calls
 tools/release               builds a release: zip, installer, checksums
+tools/sign                  signs the exe and installer with the signing card
 tools/installer             builds the installer with Inno Setup under Wine
 tools/stack                 turns the stacks in a log.txt into source lines
 tools/notices               the third-party licenses a release carries
